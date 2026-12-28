@@ -17,6 +17,7 @@ local.properties
 .env
 debug.keystore
 debug.keystore.base64
+signing-key-for-saheel.txt
 app/google-services.json
 .android-preview/
 *-debug.log

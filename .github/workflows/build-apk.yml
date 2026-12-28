@@ -87,14 +87,17 @@ jobs:
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           ./gradlew :app:assembleDebug --no-daemon -PappVersionCode="$VERSION_CODE" -PappVersionName="$VERSION_NAME"
 
-      - name: Prepare RUN-360.apk
-        run: cp app/build/outputs/apk/debug/app-debug.apk RUN-360.apk
+      - name: Prepare versioned APK and legacy RUN-360.apk copy
+        run: |
+          VERSIONED_APK="RUN-360-v${VERSION_NAME}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$VERSIONED_APK"
+          cp "$VERSIONED_APK" RUN-360.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: RUN-360-APK
-          path: RUN-360.apk
+          path: RUN-360-v${{ env.VERSION_NAME }}.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -107,5 +110,7 @@ jobs:
           body: |
             Automated build of **RUN 360** (`versionCode` ${{ env.VERSION_CODE }}, `versionName` ${{ env.VERSION_NAME }}).
 
-            Download **RUN-360.apk** below and tap it on your Android phone to install or update over the previous version.
-          files: RUN-360.apk
+            Download **RUN-360-v${{ env.VERSION_NAME }}.apk** below and tap it on your Android phone to install or update over the previous version.
+          files: |
+            RUN-360-v${{ env.VERSION_NAME }}.apk
+            RUN-360.apk

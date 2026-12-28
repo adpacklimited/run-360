@@ -40,8 +40,11 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.Child
 import com.example.data.CoachRepository
 import com.example.data.PinLockStore
+import com.example.data.UpdatePrefsStore
+import com.example.domain.AppUpdateChecker
 import com.example.domain.CoachIntents
 import com.example.domain.MessageComposer
+import com.example.domain.ReleaseInfo
 import com.example.ui.AddEditChildScreen
 import com.example.ui.AthletesScreen
 import com.example.ui.AuthScreen
@@ -122,9 +125,58 @@ private fun AuthenticatedCoachApp(
     val scope = rememberCoroutineScope()
     val pinStore = remember(context) { PinLockStore(context.applicationContext) }
     val pinState by pinStore.state.collectAsStateWithLifecycle(initialValue = com.example.data.PinState())
+    val updateStore = remember(context) { UpdatePrefsStore(context.applicationContext) }
+    val updatePrefsOrNull by updateStore.state.collectAsStateWithLifecycle(initialValue = null)
+    val updatePrefs = updatePrefsOrNull ?: com.example.data.UpdatePrefsState()
+    val installedVersionName = remember(context) {
+        try {
+            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            pInfo.versionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+        } catch (_: Exception) {
+            BuildConfig.VERSION_NAME
+        }
+    }
+    var availableUpdate by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf("") }
     var isPinLocked by remember { mutableStateOf(false) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var isSettingPin by remember { mutableStateOf(false) }
+
+    fun runUpdateCheck(manual: Boolean) {
+        if (isCheckingUpdates) return
+        scope.launch {
+            if (manual) {
+                isCheckingUpdates = true
+                updateStatusText = "Checking for updates…"
+            }
+            val nowMs = System.currentTimeMillis()
+            val result = AppUpdateChecker.fetchLatestRelease()
+            if (manual) isCheckingUpdates = false
+            result.onSuccess { release ->
+                updateStore.recordCheck(nowMs)
+                if (release != null && AppUpdateChecker.isNewerVersion(installedVersionName, release.version)) {
+                    if (manual || updatePrefs.dismissedVersion != release.version) {
+                        availableUpdate = release
+                    }
+                    updateStatusText = "A new version is ready (v${release.version})."
+                } else {
+                    availableUpdate = null
+                    if (manual) updateStatusText = "You are on the latest version ($installedVersionName)."
+                }
+            }.onFailure {
+                // Stay silent when offline on automatic checks
+                if (manual) updateStatusText = "Could not check right now. Check your internet connection."
+            }
+        }
+    }
+
+    LaunchedEffect(updatePrefsOrNull != null) {
+        val loaded = updatePrefsOrNull ?: return@LaunchedEffect
+        if (AppUpdateChecker.shouldCheckAutomatically(loaded.lastCheckMs, System.currentTimeMillis())) {
+            runUpdateCheck(manual = false)
+        }
+    }
 
     // 5-minute idle lock check across background/foreground transitions
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -294,6 +346,13 @@ private fun AuthenticatedCoachApp(
                 when (val route = currentRoute) {
                     CoachRoute.Home -> HomeScreen(
                         data = data,
+                        availableUpdate = availableUpdate?.takeIf { updatePrefs.dismissedVersion != it.version },
+                        onUpdateNow = { info ->
+                            CoachIntents.openHttpsUrl(context, info.apkDownloadUrl)
+                        },
+                        onDismissUpdate = { info ->
+                            scope.launch { updateStore.dismissVersion(info.version) }
+                        },
                         onOpenAthletes = { push(CoachRoute.Athletes) },
                         onOpenLogSession = { push(CoachRoute.LogSession) },
                         onOpenPlans = { push(CoachRoute.Plans) },
@@ -381,8 +440,11 @@ private fun AuthenticatedCoachApp(
                     CoachRoute.Plans -> PlansScreen(
                         data = data,
                         onBack = { pop() },
-                        onSavePlan = { viewModel.savePlan(it) },
-                        onMarkAsDone = { prefill ->
+                        onSavePlan = { plan, msg -> viewModel.savePlan(plan, msg) },
+                        onDeletePlanDay = { plan, idx -> viewModel.deletePlanDay(plan, idx) },
+                        onSaveTemplate = { viewModel.saveTemplate(it) },
+                        onDeleteTemplate = { viewModel.deleteTemplate(it) },
+                        onStartSession = { prefill ->
                             viewModel.requestSessionPrefill(prefill)
                             push(CoachRoute.LogSession)
                         },
@@ -390,6 +452,9 @@ private fun AuthenticatedCoachApp(
                             viewModel.requestMessageDraft(req)
                             push(CoachRoute.Messages)
                         },
+                        onAddCustomWarmupItem = { viewModel.addCustomWarmupItem(it) },
+                        onAddCustomActivityItem = { viewModel.addCustomActivityItem(it) },
+                        onAddCustomCooldownItem = { viewModel.addCustomCooldownItem(it) },
                     )
                     CoachRoute.Messages -> {
                         val draft = remember { viewModel.consumeMessageDraft() }
@@ -434,6 +499,12 @@ private fun AuthenticatedCoachApp(
                         onClearTestData = { viewModel.clearTestData() },
                         onReloadTestData = { viewModel.reloadTestData() },
                         onSignOut = { signOutCoach(credentialManager, scope) },
+                        installedVersionName = installedVersionName,
+                        updateStatusText = updateStatusText,
+                        isCheckingUpdates = isCheckingUpdates,
+                        availableUpdate = availableUpdate,
+                        onCheckForUpdates = { runUpdateCheck(manual = true) },
+                        onUpdateNow = { info -> CoachIntents.openHttpsUrl(context, info.apkDownloadUrl) },
                     )
                 }
             }

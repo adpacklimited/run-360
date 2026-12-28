@@ -76,6 +76,12 @@ fun SettingsScreen(
     onClearTestData: () -> Unit,
     onReloadTestData: () -> Unit,
     onSignOut: () -> Unit,
+    installedVersionName: String = "1.0",
+    updateStatusText: String = "",
+    isCheckingUpdates: Boolean = false,
+    availableUpdate: com.example.domain.ReleaseInfo? = null,
+    onCheckForUpdates: () -> Unit = {},
+    onUpdateNow: (com.example.domain.ReleaseInfo) -> Unit = {},
 ) {
     val context = LocalContext.current
     var coachName by remember(data.profile.coachName) { mutableStateOf(data.profile.coachName) }
@@ -417,6 +423,54 @@ fun SettingsScreen(
                     text = "Sign out of Google",
                     onClick = onSignOut,
                     modifier = Modifier.testTag("sign_out_button"),
+                )
+            }
+
+            // About card (Part C + Part D Check for updates)
+            SectionCard(modifier = Modifier.testTag("settings_about_card")) {
+                Text("About", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "RUN 360",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = CoachTeal,
+                )
+                Text(
+                    text = "Version $installedVersionName",
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.testTag("settings_about_version"),
+                )
+                Text(
+                    text = "Built by Saheel Shah",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CoachTextMuted,
+                )
+                Text(
+                    text = "\u00A9 2026 Saheel Shah. All rights reserved.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CoachTextMuted,
+                    modifier = Modifier.testTag("settings_about_copyright"),
+                )
+                if (updateStatusText.isNotBlank()) {
+                    Text(
+                        text = updateStatusText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (availableUpdate != null) CoachTeal else CoachTextMuted,
+                        fontWeight = if (availableUpdate != null) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+                if (availableUpdate != null) {
+                    BigPrimaryButton(
+                        text = "Update now (v${availableUpdate.version})",
+                        onClick = { onUpdateNow(availableUpdate) },
+                        modifier = Modifier.testTag("settings_update_now_button"),
+                    )
+                }
+                BigOutlinedButton(
+                    text = if (isCheckingUpdates) "Checking…" else "Check for updates",
+                    enabled = !isCheckingUpdates,
+                    onClick = onCheckForUpdates,
+                    modifier = Modifier.testTag("settings_check_updates_button"),
                 )
             }
             Spacer(modifier = Modifier.height(20.dp))

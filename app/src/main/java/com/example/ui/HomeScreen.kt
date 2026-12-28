@@ -49,6 +49,9 @@ import com.example.ui.theme.CoachTextMuted
 @Composable
 fun HomeScreen(
     data: CoachDataState,
+    availableUpdate: com.example.domain.ReleaseInfo? = null,
+    onUpdateNow: (com.example.domain.ReleaseInfo) -> Unit = {},
+    onDismissUpdate: (com.example.domain.ReleaseInfo) -> Unit = {},
     onOpenAthletes: () -> Unit,
     onOpenLogSession: () -> Unit,
     onOpenPlans: () -> Unit,
@@ -82,6 +85,101 @@ fun HomeScreen(
             )
         }
 
+        if (availableUpdate != null) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_update_banner"),
+                shape = RoundedCornerShape(16.dp),
+                color = CoachTealSoft,
+                border = BorderStroke(1.5.dp, CoachTeal.copy(alpha = 0.7f)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "A new version is ready (v${availableUpdate.version})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = CoachText,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BigPrimaryButton(
+                            text = "Update now",
+                            onClick = { onUpdateNow(availableUpdate) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("home_update_now_button"),
+                        )
+                        BigOutlinedButton(
+                            text = "Later",
+                            onClick = { onDismissUpdate(availableUpdate) },
+                            modifier = Modifier
+                                .weight(0.7f)
+                                .height(48.dp)
+                                .testTag("home_update_later_button"),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (todayPlanned != null) {
+            val (plan, indexedDay) = todayPlanned
+            val (dayIdx, day) = indexedDay
+            val timeStr = CoachFormat.formatTime12(day.timeText)
+            val locName = data.locationsById[day.locationId]?.name.orEmpty()
+            val resolvedSquads = if (day.squadIds.isNotEmpty()) day.squadIds else plan.squadIds
+            val squadLabel = resolvedSquads.mapNotNull { data.squadsById[it]?.name }.joinToString(", ")
+            val summary = day.summary.ifBlank { day.type }.ifBlank { "Planned session" }
+            val detailLine = listOfNotNull(
+                if (timeStr.isNotBlank()) "Today $timeStr: $summary" else "Today: $summary",
+                locName.ifBlank { null },
+                squadLabel.ifBlank { null },
+            ).joinToString(" · ")
+            val startAction = {
+                onStartPlannedSession(
+                    com.example.domain.PlanDomain.planDayToSessionPrefill(
+                        plan = plan,
+                        dayIndex = dayIdx,
+                        day = day,
+                        activeChildren = data.activeChildren,
+                        locationsById = data.locationsById,
+                        templatesById = data.templatesById,
+                        warmupsById = data.warmupsById,
+                        cooldownsById = data.cooldownsById,
+                    )
+                )
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_today_plan_banner"),
+                shape = RoundedCornerShape(16.dp),
+                color = CoachAmberSoft,
+                border = BorderStroke(1.5.dp, Color(0xFFE5B43B)),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = detailLine,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = CoachText,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    BigPrimaryButton(
+                        text = "Start session",
+                        onClick = startAction,
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("home_start_session_button"),
+                    )
+                }
+            }
+        }
+
         StoryIllustration(
             resId = R.drawable.img_hero_runners_1798467625618,
             contentDescription = "Young athletes running happily on a sunny trail",
@@ -90,61 +188,6 @@ fun HomeScreen(
             alignment = BiasAlignment(0f, -0.35f),
             borderColor = CoachOutline.copy(alpha = 0.5f),
         )
-
-        if (todayPlanned != null) {
-            val (plan, indexedDay) = todayPlanned
-            val (dayIdx, day) = indexedDay
-            val timeStr = CoachFormat.formatTime12(day.timeText)
-            val locName = data.locationsById[day.locationId]?.name.orEmpty()
-            val squadLabel = plan.squadIds.mapNotNull { data.squadsById[it]?.name }.joinToString(", ")
-            val summary = day.summary.ifBlank { "Planned session" }
-            val detailLine = listOfNotNull(
-                if (timeStr.isNotBlank()) "Today $timeStr: $summary" else "Today: $summary",
-                locName.ifBlank { null },
-                squadLabel.ifBlank { null },
-            ).joinToString(", ")
-
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable {
-                        val squadMembers = data.activeChildren
-                            .filter { c -> plan.squadIds.any { it in c.squadIds } || c.id in plan.childIds }
-                            .map { it.id }
-                        onStartPlannedSession(
-                            SessionPrefill(
-                                dateIso = day.dateIso,
-                                timeText = day.timeText,
-                                locationId = day.locationId,
-                                squadIds = plan.squadIds,
-                                childIds = squadMembers,
-                                templateId = day.templateId,
-                                sourcePlanId = plan.id,
-                                sourcePlanDayIndex = dayIdx,
-                            )
-                        )
-                    }
-                    .testTag("home_today_plan_banner"),
-                shape = RoundedCornerShape(16.dp),
-                color = CoachAmberSoft,
-                border = BorderStroke(1.5.dp, Color(0xFFE5B43B)),
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = detailLine,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = CoachText,
-                    )
-                    Text(
-                        text = "Tap to log this session now",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = CoachTeal,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
 
         // Five large illustrated tiles (2 + 2 + 1 full-width)
         Row(

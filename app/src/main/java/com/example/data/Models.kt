@@ -279,6 +279,21 @@ data class PlanDay(
     val summary: String = "",
     val notes: String = "",
     val completed: Boolean = false,
+    // Optional copied workout contents stored inside the existing `days` list
+    val type: String = "",
+    val squadIds: List<String> = emptyList(),
+    val childIds: List<String> = emptyList(),
+    val warmupItems: List<RoutineItem> = emptyList(),
+    val warmupText: String = "",
+    val blocks: List<SessionBlock> = emptyList(),
+    val mainSetText: String = "",
+    val activityItems: List<RoutineItem> = emptyList(),
+    val cooldownItems: List<RoutineItem> = emptyList(),
+    val cooldownText: String = "",
+    val loopLengthMeters: Long? = null,
+    val distanceMeters: Long? = null,
+    val distanceOverrideMeters: Long? = null,
+    val durationMinutes: Long? = null,
 )
 
 @Keep

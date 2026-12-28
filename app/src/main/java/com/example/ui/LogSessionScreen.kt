@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,7 +36,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,29 +43,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.data.RoutineItem
 import com.example.data.SessionTemplate
 import com.example.data.TimedEffort
 import com.example.data.TrainingSession
 import com.example.domain.CoachFormat
+import com.example.domain.PlanDomain
 import com.example.domain.RoutineUndoAction
 import com.example.domain.SessionBuilder
 import com.example.domain.SessionDraftReducer
 import com.example.domain.SessionDraftState
 import com.example.ui.theme.CoachAlertRed
-import com.example.ui.theme.CoachAmberSoft
 import com.example.ui.theme.CoachBackground
 import com.example.ui.theme.CoachOutline
 import com.example.ui.theme.CoachSurface
 import com.example.ui.theme.CoachTeal
-import com.example.ui.theme.CoachTealSoft
 import com.example.ui.theme.CoachText
 import com.example.ui.theme.CoachTextMuted
 import kotlinx.coroutines.launch
@@ -86,26 +84,45 @@ fun LogSessionScreen(
     onAddCustomActivityItem: (String) -> Unit,
     onAddCustomCooldownItem: (String) -> Unit,
 ) {
-    // Initialize draft once when empty (or when a plan prefill is passed)
+    // Initialize draft once when empty, or apply full detached plan prefill when started from a Plan
     LaunchedEffect(prefill, data.activeLocations, data.templates) {
         if (prefill != null) {
-            val loc = data.activeLocations.firstOrNull { it.id == prefill.locationId }
-                ?: data.activeLocations.firstOrNull()
-            val tpl = prefill.templateId.takeIf { it.isNotBlank() }?.let { data.templatesById[it] }
-            onUpdateDraft { cur ->
-                val base = cur.copy(
-                    initialized = true,
-                    dateIso = prefill.dateIso,
-                    timeText = prefill.timeText,
-                    locationId = loc?.id.orEmpty(),
-                    loopLengthMetersText = tpl?.loopLengthMeters?.takeIf { it > 0L }?.toString()
-                        ?: loc?.loopLengthMeters?.toString().orEmpty(),
-                    selectedSquadIds = prefill.squadIds.toSet(),
-                    selectedChildIds = prefill.childIds.toSet(),
-                    sourcePlanId = prefill.sourcePlanId,
-                    sourcePlanDayIndex = prefill.sourcePlanDayIndex,
-                )
-                if (tpl != null) applyTemplateToDraft(base, tpl, data) else base
+            val resolvedDay = prefill.resolvedPlanDay
+            if (resolvedDay != null) {
+                val baseDraft = PlanDomain.planDayToDraft(resolvedDay, data.locationsById)
+                val loc = data.locationsById[prefill.locationId] ?: data.activeLocations.firstOrNull()
+                onUpdateDraft {
+                    baseDraft.copy(
+                        initialized = true,
+                        dateIso = prefill.dateIso,
+                        timeText = prefill.timeText,
+                        locationId = loc?.id ?: baseDraft.locationId,
+                        loopLengthMetersText = baseDraft.loopLengthMetersText.ifBlank { loc?.loopLengthMeters?.toString().orEmpty() },
+                        selectedSquadIds = prefill.squadIds.toSet(),
+                        selectedChildIds = prefill.childIds.toSet(),
+                        sourcePlanId = prefill.sourcePlanId,
+                        sourcePlanDayIndex = prefill.sourcePlanDayIndex,
+                    )
+                }
+            } else {
+                val loc = data.activeLocations.firstOrNull { it.id == prefill.locationId }
+                    ?: data.activeLocations.firstOrNull()
+                val tpl = prefill.templateId.takeIf { it.isNotBlank() }?.let { data.templatesById[it] }
+                onUpdateDraft { cur ->
+                    val base = cur.copy(
+                        initialized = true,
+                        dateIso = prefill.dateIso,
+                        timeText = prefill.timeText,
+                        locationId = loc?.id.orEmpty(),
+                        loopLengthMetersText = tpl?.loopLengthMeters?.takeIf { it > 0L }?.toString()
+                            ?: loc?.loopLengthMeters?.toString().orEmpty(),
+                        selectedSquadIds = prefill.squadIds.toSet(),
+                        selectedChildIds = prefill.childIds.toSet(),
+                        sourcePlanId = prefill.sourcePlanId,
+                        sourcePlanDayIndex = prefill.sourcePlanDayIndex,
+                    )
+                    if (tpl != null) applyTemplateToDraft(base, tpl, data) else base
+                }
             }
         } else if (!draft.initialized) {
             val defaultLoc = data.activeLocations.firstOrNull()
@@ -134,8 +151,9 @@ fun LogSessionScreen(
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var athletesSectionY by remember { mutableIntStateOf(0) }
 
+    // Part B: one compact summary row per section; only one expanded at a time
+    var expandedSection by remember { mutableStateOf<String?>(null) }
     var medicalNotePopup by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showAddLocation by remember { mutableStateOf(false) }
     var showSaveTemplate by remember { mutableStateOf(false) }
@@ -174,6 +192,51 @@ fun LogSessionScreen(
         ?: draft.calculatedMeters
     val totalDistLabel = if (effectiveTotalMeters > 0L) SessionBuilder.formatDistance(effectiveTotalMeters) else "0 m"
     val timedBlocks = draft.timedBlocks
+    val locName = data.locationsById[draft.locationId]?.name.orEmpty()
+    val squadNames = draft.selectedSquadIds.mapNotNull { data.squadsById[it]?.name }.joinToString(", ")
+
+    val whenSummary = listOfNotNull(
+        CoachFormat.formatDateIso(draft.dateIso),
+        CoachFormat.formatTime12(draft.timeText).ifBlank { null },
+        locName.ifBlank { null },
+    ).joinToString(" · ").ifBlank { "Tap to set" }
+
+    val athletesSummary = when {
+        draft.selectedChildIds.isEmpty() -> "None ticked yet"
+        squadNames.isNotBlank() -> "${draft.selectedChildIds.size} athlete${if (draft.selectedChildIds.size == 1) "" else "s"} · $squadNames"
+        else -> "${draft.selectedChildIds.size} athlete${if (draft.selectedChildIds.size == 1) "" else "s"}"
+    }
+
+    val warmupSummary = when {
+        draft.warmupItems.isNotEmpty() -> "${draft.warmupItems.size} item${if (draft.warmupItems.size == 1) "" else "s"}"
+        draft.legacyWarmupText.isNotBlank() -> draft.legacyWarmupText
+        else -> "None"
+    }
+
+    val mainSetSummary = when {
+        draft.blocks.isNotEmpty() -> "${draft.blocks.size} block${if (draft.blocks.size == 1) "" else "s"}, $totalDistLabel"
+        draft.legacyMainSetText.isNotBlank() -> draft.legacyMainSetText
+        else -> "0 blocks"
+    }
+
+    val timedEnteredCount = remember(timedBlocks, selectedChildrenList, draft.timeEntries) {
+        timedBlocks.sumOf { blk ->
+            selectedChildrenList.count { c -> draft.timeEntries["${c.id}|${blk.id}"].orEmpty().isNotBlank() }
+        }
+    }
+
+    val activitiesSummary = if (draft.activityItems.isEmpty()) {
+        "None"
+    } else {
+        "${draft.activityItems.size} item${if (draft.activityItems.size == 1) "" else "s"}"
+    }
+
+    val cooldownSummary = listOfNotNull(
+        if (draft.cooldownItems.isNotEmpty()) "${draft.cooldownItems.size} item${if (draft.cooldownItems.size == 1) "" else "s"}"
+        else draft.legacyCooldownText.takeIf { it.isNotBlank() },
+        if (draft.groupNote.isNotBlank()) "note" else null,
+        draft.durationMinutesText.takeIf { it.isNotBlank() }?.let { "${it} min" },
+    ).joinToString(" · ").ifBlank { "None" }
 
     Scaffold(
         containerColor = CoachBackground,
@@ -188,48 +251,51 @@ fun LogSessionScreen(
                             .minimumInteractiveComponentSize()
                             .testTag("log_session_start_over_button"),
                     ) {
-                        Text(
-                            text = "Start over",
-                            color = CoachAlertRed,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Text("Start over", color = CoachAlertRed, fontWeight = FontWeight.Bold)
                     }
                 },
             )
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CoachBackground)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            Surface(
+                color = CoachBackground,
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                if (draft.selectedChildIds.isEmpty()) {
-                    BigPrimaryButton(
-                        text = "Choose athletes first",
-                        onClick = {
-                            scope.launch {
-                                scrollState.animateScrollTo(athletesSectionY.coerceAtLeast(0))
-                                snackbarHostState.showSnackbar("Tick who came before saving.")
-                            }
-                        },
-                        containerColor = CoachTextMuted,
-                        modifier = Modifier.testTag("choose_athletes_first_button"),
-                    )
-                } else {
-                    val count = draft.selectedChildIds.size
-                    val unitWord = if (count == 1) "athlete" else "athletes"
-                    BigPrimaryButton(
-                        text = "Save session ($count $unitWord)",
-                        onClick = {
-                            val session = buildSessionFromDraft(draft)
-                            onSaveSession(session, draft.sourcePlanId, draft.sourcePlanDayIndex) { newId ->
-                                savedSessionIdPrompt = newId
-                            }
-                        },
-                        modifier = Modifier.testTag("save_session_button"),
-                    )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (draft.selectedChildIds.isEmpty()) {
+                        BigPrimaryButton(
+                            text = "Choose athletes first",
+                            onClick = {
+                                expandedSection = "who"
+                                scope.launch {
+                                    scrollState.animateScrollTo(0)
+                                    snackbarHostState.showSnackbar("Tick who came before saving.")
+                                }
+                            },
+                            containerColor = CoachTextMuted,
+                            modifier = Modifier.testTag("choose_athletes_first_button"),
+                        )
+                    } else {
+                        val count = draft.selectedChildIds.size
+                        val unitWord = if (count == 1) "athlete" else "athletes"
+                        BigPrimaryButton(
+                            text = "Save session ($count $unitWord)",
+                            onClick = {
+                                val session = buildSessionFromDraft(draft)
+                                onSaveSession(session, draft.sourcePlanId, draft.sourcePlanDayIndex) { newId ->
+                                    savedSessionIdPrompt = newId
+                                }
+                            },
+                            modifier = Modifier.testTag("save_session_button"),
+                        )
+                    }
                 }
             }
         },
@@ -239,12 +305,17 @@ fun LogSessionScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // 1. When & where
-            SectionCard {
-                Text("1. When & where", style = MaterialTheme.typography.titleMedium)
+            AccordionSummaryRow(
+                title = "When & where",
+                summary = whenSummary,
+                expanded = expandedSection == "when",
+                onToggle = { expandedSection = if (expandedSection == "when") null else "when" },
+                testTag = "log_row_when",
+            ) {
                 DatePickerField(
                     label = "Date",
                     dateIso = draft.dateIso,
@@ -255,11 +326,11 @@ fun LogSessionScreen(
                     onValueChange = { t -> onUpdateDraft { it.copy(timeText = t) } },
                     label = { Text("Time (HH:mm)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("Location", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Location", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     data.activeLocations.forEach { loc ->
                         val loopSuffix = if (loc.loopLengthMeters != null && loc.loopLengthMeters > 0L) " (${loc.loopLengthMeters} m)" else ""
                         val selected = draft.locationId == loc.id
@@ -288,16 +359,25 @@ fun LogSessionScreen(
                 }
             }
 
-            // 2. Start from a saved session
+            // 2. Standard plan (optional copy)
             if (data.templates.isNotEmpty()) {
-                SectionCard {
-                    Text("2. Start from a saved session (optional)", style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val appliedName = data.templatesById[draft.appliedTemplateId]?.name
+                AccordionSummaryRow(
+                    title = "Standard plan",
+                    summary = appliedName ?: "Copy one (optional)",
+                    expanded = expandedSection == "standard",
+                    onToggle = { expandedSection = if (expandedSection == "standard") null else "standard" },
+                    testTag = "log_row_standard",
+                ) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         data.templates.forEach { tpl ->
                             val selected = draft.appliedTemplateId == tpl.id
                             FilterChip(
                                 selected = selected,
-                                onClick = { onUpdateDraft { applyTemplateToDraft(it, tpl, data) } },
+                                onClick = {
+                                    onUpdateDraft { applyTemplateToDraft(it, tpl, data) }
+                                    expandedSection = null
+                                },
                                 label = { Text(tpl.name) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = CoachTeal,
@@ -309,14 +389,16 @@ fun LogSessionScreen(
                 }
             }
 
-            // 3. Who came? (scroll target when "Choose athletes first" is tapped)
-            SectionCard(
-                modifier = Modifier.onGloballyPositioned { coords ->
-                    athletesSectionY = coords.positionInParent().y.toInt()
-                },
+            // 3. Who came?
+            AccordionSummaryRow(
+                title = "Who came?",
+                summary = athletesSummary,
+                expanded = expandedSection == "who",
+                onToggle = { expandedSection = if (expandedSection == "who") null else "who" },
+                accentColor = if (draft.selectedChildIds.isEmpty()) CoachAlertRed else CoachTeal,
+                testTag = "log_row_who",
             ) {
-                Text("3. Who came?", style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     data.activeSquads.forEach { squad ->
                         val active = squad.id in draft.selectedSquadIds
                         FilterChip(
@@ -346,7 +428,7 @@ fun LogSessionScreen(
                     }
                 }
                 if (data.activeSchools.size > 1) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(
                             selected = draft.schoolFilterId == null,
                             onClick = { onUpdateDraft { it.copy(schoolFilterId = null) } },
@@ -389,29 +471,16 @@ fun LogSessionScreen(
                 }
             }
 
-            // 4. Warm-up (tidy solid-green chips + Clear link with Undo)
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        TintedLineIconBadge(
-                            resId = R.drawable.ic_warmup,
-                            contentDescription = "Warm-up",
-                            containerSize = 40.dp,
-                            iconSize = 24.dp,
-                            containerColor = CoachAmberSoft,
-                            iconTint = Color(0xFFB37400),
-                            cornerRadius = 12.dp,
-                        )
-                        Text("4. Warm-up", style = MaterialTheme.typography.titleMedium)
-                    }
-                    if (draft.warmupItems.isNotEmpty()) {
+            // 4. Warm-up
+            AccordionSummaryRow(
+                title = "Warm-up",
+                summary = warmupSummary,
+                expanded = expandedSection == "warmup",
+                onToggle = { expandedSection = if (expandedSection == "warmup") null else "warmup" },
+                testTag = "log_row_warmup",
+            ) {
+                if (draft.warmupItems.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(
                             onClick = {
                                 routineUndo = RoutineUndoAction("warm-up", draft.warmupItems)
@@ -446,32 +515,68 @@ fun LogSessionScreen(
                 )
             }
 
-            // 5. Main set (compact summary card — no big picture, no Session label chips!)
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+            // 5. Main set (compact summary row — opens inline details & distance bar, or jumps straight to builder!)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = CoachSurface,
+                border = BorderStroke(
+                    width = if (expandedSection == "main") 1.5.dp else 1.2.dp,
+                    color = CoachTeal.copy(alpha = 0.6f),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                            .clickable {
+                                expandedSection = if (expandedSection == "main") null else "main"
+                            }
+                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                            .testTag("log_row_main_set"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f),
                     ) {
-                        TintedLineIconBadge(
-                            resId = sessionTypeIconRes(draft.effectiveSessionLabel),
-                            contentDescription = draft.effectiveSessionLabel,
-                            containerSize = 40.dp,
-                            iconSize = 24.dp,
-                            containerColor = CoachTealSoft,
-                            iconTint = CoachTeal,
-                            cornerRadius = 12.dp,
+                        Text(
+                            text = "Main set",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = CoachText,
                         )
-                        Column {
-                            Text("5. Main set", style = MaterialTheme.typography.titleMedium)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "  $mainSetSummary",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (draft.blocks.isEmpty()) CoachTextMuted else CoachTeal,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { onUpdateDraft { it.copy(isMainSetBuilderOpen = true) } },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("open_main_set_builder_button"),
+                        ) {
+                            Text(
+                                text = if (draft.blocks.isEmpty()) "Add blocks" else "Edit",
+                                color = CoachTeal,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    if (expandedSection == "main") {
+                        Column(
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
                                 Text(
-                                    text = draft.effectiveSessionLabel,
+                                    text = "Label: ${draft.effectiveSessionLabel}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = CoachTeal,
                                     fontWeight = FontWeight.SemiBold,
@@ -482,68 +587,42 @@ fun LogSessionScreen(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("change_session_label_button"),
-                                ) {
-                                    Text("Change", style = MaterialTheme.typography.labelLarge, color = CoachTextMuted)
+                                ) { Text("Change", color = CoachTextMuted) }
+                            }
+                            if (draft.blocks.isNotEmpty()) {
+                                draft.blocks.forEach { blk ->
+                                    Text(
+                                        text = "• ${SessionDraftReducer.formatCompactBlockSummary(blk)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = CoachText,
+                                    )
                                 }
                             }
-                        }
-                    }
-                    Text(
-                        text = totalDistLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = CoachText,
-                    )
-                }
-
-                if (draft.blocks.isEmpty()) {
-                    Text(
-                        text = if (draft.legacyMainSetText.isNotBlank()) draft.legacyMainSetText else "No blocks added yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = CoachTextMuted,
-                    )
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = CoachBackground,
-                        border = BorderStroke(1.dp, CoachOutline.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            draft.blocks.forEach { block ->
-                                Text(
-                                    text = "• ${SessionDraftReducer.formatCompactBlockSummary(block)}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = CoachText,
-                                )
-                            }
+                            BigPrimaryButton(
+                                text = if (draft.blocks.isEmpty()) "Add blocks" else "Edit blocks (${draft.blocks.size})",
+                                onClick = { onUpdateDraft { it.copy(isMainSetBuilderOpen = true) } },
+                            )
+                            DistanceSummaryBar(
+                                loopLengthMetersText = draft.loopLengthMetersText,
+                                onLoopLengthChange = { v -> onUpdateDraft { it.copy(loopLengthMetersText = v) } },
+                                calculatedMeters = draft.calculatedMeters,
+                                overrideMetersText = draft.distanceOverrideText,
+                                onOverrideMetersChange = { v -> onUpdateDraft { it.copy(distanceOverrideText = v) } },
+                            )
                         }
                     }
                 }
-
-                BigPrimaryButton(
-                    text = if (draft.blocks.isEmpty()) "Add blocks" else "Edit blocks (${draft.blocks.size})",
-                    onClick = { onUpdateDraft { it.copy(isMainSetBuilderOpen = true) } },
-                    modifier = Modifier.testTag("open_main_set_builder_button"),
-                )
-
-                DistanceSummaryBar(
-                    loopLengthMetersText = draft.loopLengthMetersText,
-                    onLoopLengthChange = { v -> onUpdateDraft { it.copy(loopLengthMetersText = v) } },
-                    calculatedMeters = draft.calculatedMeters,
-                    overrideMetersText = draft.distanceOverrideText,
-                    onOverrideMetersChange = { v -> onUpdateDraft { it.copy(distanceOverrideText = v) } },
-                )
             }
 
-            // 6. Times per child (for Timed blocks when athletes are ticked)
+            // 6. Times per child (when Timed blocks & athletes exist)
             if (timedBlocks.isNotEmpty() && selectedChildrenList.isNotEmpty()) {
-                SectionCard {
-                    Text("6. Times per child", style = MaterialTheme.typography.titleMedium)
+                AccordionSummaryRow(
+                    title = "Times",
+                    summary = "${timedBlocks.size} timed · $timedEnteredCount entered",
+                    expanded = expandedSection == "times",
+                    onToggle = { expandedSection = if (expandedSection == "times") null else "times" },
+                    testTag = "log_row_times",
+                ) {
                     TimedEffortsGridSection(
                         timedBlocks = timedBlocks,
                         selectedChildren = selectedChildrenList,
@@ -568,15 +647,16 @@ fun LogSessionScreen(
                 }
             }
 
-            // 7. Activities & exercises (tidy solid-green chips + Clear link with Undo)
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("7. Activities & exercises", style = MaterialTheme.typography.titleMedium)
-                    if (draft.activityItems.isNotEmpty()) {
+            // 7. Activities & exercises
+            AccordionSummaryRow(
+                title = "Activities",
+                summary = activitiesSummary,
+                expanded = expandedSection == "activities",
+                onToggle = { expandedSection = if (expandedSection == "activities") null else "activities" },
+                testTag = "log_row_activities",
+            ) {
+                if (draft.activityItems.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(
                             onClick = {
                                 routineUndo = RoutineUndoAction("activities", draft.activityItems)
@@ -611,15 +691,16 @@ fun LogSessionScreen(
                 )
             }
 
-            // 8. Cool-down & notes (tidy solid-green chips + Clear link with Undo)
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("8. Cool-down & notes", style = MaterialTheme.typography.titleMedium)
-                    if (draft.cooldownItems.isNotEmpty()) {
+            // 8. Cool-down & notes
+            AccordionSummaryRow(
+                title = "Cool-down & notes",
+                summary = cooldownSummary,
+                expanded = expandedSection == "cooldown",
+                onToggle = { expandedSection = if (expandedSection == "cooldown") null else "cooldown" },
+                testTag = "log_row_cooldown",
+            ) {
+                if (draft.cooldownItems.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(
                             onClick = {
                                 routineUndo = RoutineUndoAction("cool-down", draft.cooldownItems)
@@ -658,7 +739,7 @@ fun LogSessionScreen(
                     label = { Text("Total duration minutes (optional)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -666,7 +747,7 @@ fun LogSessionScreen(
                     onValueChange = { n -> onUpdateDraft { it.copy(groupNote = n) } },
                     label = { Text("Group note") },
                     minLines = 2,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (selectedChildrenList.isNotEmpty()) {
@@ -685,12 +766,25 @@ fun LogSessionScreen(
                 }
             }
 
-            BigOutlinedButton(
-                text = "Save as saved session",
+            if (draft.sourcePlanId.isNotBlank()) {
+                Text(
+                    text = "Started from a plan — changes here will not change the plan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CoachTextMuted,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+
+            TextButton(
                 onClick = { showSaveTemplate = true },
-                modifier = Modifier.testTag("save_as_template_button"),
-            )
-            Spacer(modifier = Modifier.height(16.dp))
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("save_as_template_button"),
+            ) {
+                Text("Save as standard plan", color = CoachTeal, fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 
@@ -736,6 +830,7 @@ fun LogSessionScreen(
                 TextButton(
                     onClick = {
                         showStartOverDialog = false
+                        expandedSection = null
                         onResetDraft()
                     },
                     modifier = Modifier.height(48.dp).testTag("confirm_start_over_button"),
@@ -809,12 +904,12 @@ fun LogSessionScreen(
         var tplName by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showSaveTemplate = false },
-            title = { Text("Save as saved session") },
+            title = { Text("Save as standard plan") },
             text = {
                 OutlinedTextField(
                     value = tplName,
                     onValueChange = { tplName = it },
-                    label = { Text("Template name (e.g. Tuesday mixed loops)") },
+                    label = { Text("Name (e.g. Tuesday mixed loops)") },
                     singleLine = true,
                 )
             },
@@ -824,7 +919,7 @@ fun LogSessionScreen(
                         if (tplName.isNotBlank()) {
                             onSaveTemplate(
                                 SessionTemplate(
-                                    name = tplName,
+                                    name = tplName.trim(),
                                     type = draft.effectiveSessionLabel,
                                     warmupItems = draft.warmupItems,
                                     mainSet = if (draft.blocks.isNotEmpty()) SessionBuilder.formatBlocksSummary(draft.blocks) else draft.legacyMainSetText.ifBlank { "${draft.effectiveSessionLabel} training" },
@@ -841,7 +936,7 @@ fun LogSessionScreen(
                         }
                     },
                     modifier = Modifier.height(48.dp),
-                ) { Text("Save template", color = CoachTeal, fontWeight = FontWeight.Bold) }
+                ) { Text("Save", color = CoachTeal, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showSaveTemplate = false }, modifier = Modifier.height(48.dp)) {
@@ -886,15 +981,13 @@ private fun applyTemplateToDraft(
     template: SessionTemplate,
     data: CoachDataState,
 ): SessionDraftState {
-    val newWarmups = if (template.warmupItems.isNotEmpty()) template.warmupItems else emptyList()
+    val newWarmups = template.warmupItems.map { it.copy() }
     val newLegacyWu = if (template.warmupItems.isEmpty()) {
         data.warmups.firstOrNull { it.id == template.warmupId }?.steps.orEmpty()
     } else ""
-    val newBlocks = if (template.blocks.isNotEmpty()) {
-        template.blocks.map { it.copy(id = SessionBuilder.newBlockId()) }
-    } else emptyList()
+    val newBlocks = template.blocks.map { it.copy(id = SessionBuilder.newBlockId()) }
     val newLegacyMain = if (template.blocks.isEmpty()) template.mainSet else ""
-    val newCooldowns = if (template.cooldownItems.isNotEmpty()) template.cooldownItems else emptyList()
+    val newCooldowns = template.cooldownItems.map { it.copy() }
     val newLegacyCd = if (template.cooldownItems.isEmpty()) {
         data.cooldowns.firstOrNull { it.id == template.cooldownId }?.steps.orEmpty()
     } else ""
@@ -909,7 +1002,7 @@ private fun applyTemplateToDraft(
         legacyWarmupText = newLegacyWu,
         blocks = newBlocks,
         legacyMainSetText = newLegacyMain,
-        activityItems = template.activityItems,
+        activityItems = template.activityItems.map { it.copy() },
         cooldownItems = newCooldowns,
         legacyCooldownText = newLegacyCd,
         groupNote = if (template.notes.isNotBlank() && current.groupNote.isBlank()) template.notes else current.groupNote,

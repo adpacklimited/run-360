@@ -68,6 +68,8 @@ data class CoachDataState(
     val squadsById: Map<String, Squad> get() = squads.associateBy { it.id }
     val childrenById: Map<String, Child> get() = children.associateBy { it.id }
     val templatesById: Map<String, SessionTemplate> get() = templates.associateBy { it.id }
+    val warmupsById: Map<String, Routine> get() = warmups.associateBy { it.id }
+    val cooldownsById: Map<String, Routine> get() = cooldowns.associateBy { it.id }
     val allSessionTypes: List<String> get() = (SessionTemplate.DEFAULT_TYPES + profile.customSessionTypes).distinct()
     val allWarmupItems: List<String> get() = (SessionBuilder.DEFAULT_WARMUP_ITEMS + profile.customWarmupItems).distinct()
     val allCooldownItems: List<String> get() = (SessionBuilder.DEFAULT_COOLDOWN_ITEMS + profile.customCooldownItems).distinct()
@@ -132,6 +134,7 @@ data class SessionPrefill(
     val templateId: String = "",
     val sourcePlanId: String = "",
     val sourcePlanDayIndex: Int = -1,
+    val resolvedPlanDay: com.example.data.PlanDay? = null,
 )
 
 data class SnackNotice(
@@ -474,10 +477,20 @@ class CoachViewModel(
     }
 
     fun saveTemplate(template: SessionTemplate, onSaved: () -> Unit = {}) {
+        val msg = if (template.id.isBlank()) "Saved standard plan: ${template.name}" else "Updated standard plan: ${template.name}"
         runMutation(
-            successMsg = "Saved session template: ${template.name}",
+            successMsg = msg,
             block = { repository.saveTemplate(currentUserId, template) },
             onSuccess = onSaved,
+        )
+    }
+
+    fun deleteTemplate(template: SessionTemplate, onDeleted: () -> Unit = {}) {
+        runMutation(
+            successMsg = "Removed \"${template.name}\"",
+            errorPrefix = "Could not delete",
+            block = { repository.deleteTemplate(currentUserId, template.id) },
+            onSuccess = onDeleted,
         )
     }
 
@@ -530,12 +543,35 @@ class CoachViewModel(
         }
     }
 
-    fun savePlan(plan: TrainingPlan, onSaved: () -> Unit = {}) {
+    fun savePlan(plan: TrainingPlan, successMsg: String = "Plan saved", onSaved: () -> Unit = {}) {
         runMutation(
-            successMsg = "Plan saved",
+            successMsg = successMsg,
             block = { repository.savePlan(currentUserId, plan) },
             onSuccess = onSaved,
         )
+    }
+
+    fun deletePlanDay(plan: TrainingPlan, dayIndex: Int, onDone: () -> Unit = {}) {
+        val remaining = plan.days.filterIndexed { idx, _ -> idx != dayIndex }
+        if (remaining.isEmpty()) {
+            runMutation(
+                successMsg = "Plan removed",
+                errorPrefix = "Could not remove plan",
+                block = { repository.deletePlan(currentUserId, plan.id) },
+                onSuccess = onDone,
+            )
+        } else {
+            val updated = plan.copy(
+                days = remaining,
+                startDateIso = remaining.minOf { it.dateIso },
+                endDateIso = remaining.maxOf { it.dateIso },
+            )
+            runMutation(
+                successMsg = "Removed day from plan",
+                block = { repository.savePlan(currentUserId, updated) },
+                onSuccess = onDone,
+            )
+        }
     }
 
     fun saveResult(result: RaceResult, onSaved: () -> Unit = {}) {

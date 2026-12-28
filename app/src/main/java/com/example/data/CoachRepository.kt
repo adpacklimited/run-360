@@ -468,12 +468,29 @@ class CoachRepository(
             "distanceMeters" to template.distanceMeters,
             "durationMinutes" to template.durationMinutes,
             "notes" to template.notes.trim().take(500),
-            "sampleData" to false,
         )
         if (template.loopLengthMeters != null && template.loopLengthMeters > 0L) {
             fields["loopLengthMeters"] = template.loopLengthMeters.coerceAtMost(50000L)
         }
-        return writeCreate(userId, "sessionTemplates", newId("tpl"), fields)
+        return if (template.id.isBlank()) {
+            fields["sampleData"] = false
+            writeCreate(userId, "sessionTemplates", newId("tpl"), fields)
+        } else {
+            fields["sampleData"] = template.sampleData
+            writeUpdate(userId, "sessionTemplates", template.id, fields).map { template.id }
+        }
+    }
+
+    suspend fun deleteTemplate(userId: String, templateId: String): Result<Unit> {
+        return try {
+            col(userId, "sessionTemplates").document(templateId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$userId/sessionTemplates/$templateId")
+            Result.failure(e)
+        }
     }
 
     suspend fun saveSession(userId: String, session: TrainingSession): Result<String> {
@@ -525,16 +542,31 @@ class CoachRepository(
     }
 
     suspend fun savePlan(userId: String, plan: TrainingPlan): Result<String> {
-        val daysList = plan.days.take(31).map {
-            mapOf(
-                "dateIso" to it.dateIso,
-                "timeText" to it.timeText,
-                "locationId" to it.locationId,
-                "templateId" to it.templateId,
-                "summary" to it.summary.trim().take(160),
-                "notes" to it.notes.trim().take(300),
-                "completed" to it.completed,
+        val daysList = plan.days.take(31).map { day ->
+            val m = mutableMapOf<String, Any>(
+                "dateIso" to day.dateIso,
+                "timeText" to day.timeText,
+                "locationId" to day.locationId,
+                "templateId" to day.templateId,
+                "summary" to day.summary.trim().take(160),
+                "notes" to day.notes.trim().take(300),
+                "completed" to day.completed,
             )
+            if (day.type.isNotBlank()) m["type"] = day.type.trim().take(60)
+            if (day.squadIds.isNotEmpty()) m["squadIds"] = day.squadIds.distinct().take(20)
+            if (day.childIds.isNotEmpty()) m["childIds"] = day.childIds.distinct().take(200)
+            if (day.warmupItems.isNotEmpty()) m["warmupItems"] = serializeRoutineItems(day.warmupItems)
+            if (day.warmupText.isNotBlank()) m["warmupText"] = day.warmupText.trim().take(1000)
+            if (day.blocks.isNotEmpty()) m["blocks"] = serializeBlocks(day.blocks)
+            if (day.mainSetText.isNotBlank()) m["mainSetText"] = day.mainSetText.trim().take(1500)
+            if (day.activityItems.isNotEmpty()) m["activityItems"] = serializeRoutineItems(day.activityItems)
+            if (day.cooldownItems.isNotEmpty()) m["cooldownItems"] = serializeRoutineItems(day.cooldownItems)
+            if (day.cooldownText.isNotBlank()) m["cooldownText"] = day.cooldownText.trim().take(1000)
+            day.loopLengthMeters?.takeIf { it > 0L }?.let { m["loopLengthMeters"] = it.coerceAtMost(50000L) }
+            day.distanceMeters?.takeIf { it > 0L }?.let { m["distanceMeters"] = it.coerceAtMost(200000L) }
+            day.distanceOverrideMeters?.takeIf { it > 0L }?.let { m["distanceOverrideMeters"] = it.coerceAtMost(200000L) }
+            day.durationMinutes?.takeIf { it > 0L }?.let { m["durationMinutes"] = it.coerceAtMost(600L) }
+            m
         }
         val fields = mutableMapOf<String, Any?>(
             "title" to plan.title.trim().take(120),
@@ -548,7 +580,20 @@ class CoachRepository(
             fields["sampleData"] = false
             writeCreate(userId, "plans", newId("pln"), fields)
         } else {
+            fields["sampleData"] = plan.sampleData
             writeUpdate(userId, "plans", plan.id, fields).map { plan.id }
+        }
+    }
+
+    suspend fun deletePlan(userId: String, planId: String): Result<Unit> {
+        return try {
+            col(userId, "plans").document(planId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$userId/plans/$planId")
+            Result.failure(e)
         }
     }
 

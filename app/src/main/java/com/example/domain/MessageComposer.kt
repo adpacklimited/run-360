@@ -155,6 +155,29 @@ object MessageComposer {
         showNames: Boolean,
         namedChildren: List<Child>,
     ): String {
+        val entries = plan.days.map { day ->
+            plan to day
+        }
+        return weekPlanMessage(
+            title = plan.title,
+            entries = entries,
+            locationsById = locationsById,
+            templatesById = templatesById,
+            squadNames = squadNames,
+            showNames = showNames,
+            namedChildren = namedChildren,
+        )
+    }
+
+    fun weekPlanMessage(
+        title: String,
+        entries: List<Pair<TrainingPlan, com.example.data.PlanDay>>,
+        locationsById: Map<String, TrainingLocation>,
+        templatesById: Map<String, SessionTemplate>,
+        squadNames: List<String>,
+        showNames: Boolean,
+        namedChildren: List<Child>,
+    ): String {
         val sb = StringBuilder()
         val target = if (showNames && namedChildren.isNotEmpty()) {
             val allowedNames = namedChildren.filter { it.nameShareAllowed }.map { it.firstName }
@@ -165,16 +188,48 @@ object MessageComposer {
             "the group"
         }
 
-        sb.appendLine("Hi everyone, here is the training plan for $target (${plan.title}).")
-        plan.days.forEach { day ->
-            val dayLabel = CoachFormat.formatDateIso(day.dateIso)
-            val timeLabel = CoachFormat.formatTime12(day.timeText)
-            val place = locationsById[day.locationId]?.name?.ifBlank { "" } ?: ""
-            val templateTitle = templatesById[day.templateId]?.name.orEmpty()
-            val summary = day.summary.ifBlank { templateTitle }.ifBlank { "Training session" }
-            val placePart = if (place.isNotBlank()) " at $place" else ""
-            sb.appendLine("- $dayLabel${if (timeLabel.isNotBlank()) " $timeLabel" else ""}: $summary$placePart")
-        }
+        sb.appendLine("Hi everyone, here is the training plan for $target ($title).")
+        entries
+            .sortedWith(compareBy({ it.second.dateIso }, { it.second.timeText }))
+            .forEach { (plan, rawDay) ->
+                val day = PlanDomain.resolvePlanDay(plan, rawDay, locationsById, templatesById)
+                val dayLabel = PlanDomain.formatFullDateWithDay(day.dateIso)
+                val timeLabel = CoachFormat.formatTime12(day.timeText)
+                val place = locationsById[day.locationId]?.name?.ifBlank { "" } ?: ""
+                val placePart = if (place.isNotBlank()) " at $place" else ""
+                val summary = day.summary.ifBlank { day.type }.ifBlank { "Training session" }
+                sb.appendLine()
+                sb.appendLine("$dayLabel${if (timeLabel.isNotBlank()) ", $timeLabel" else ""}$placePart — $summary")
+
+                if (day.warmupItems.isNotEmpty()) {
+                    sb.appendLine("Warm-up: ${day.warmupItems.joinToString(", ") { SessionBuilder.formatRoutineItem(it) }}")
+                } else if (day.warmupText.isNotBlank()) {
+                    sb.appendLine("Warm-up: ${day.warmupText}")
+                }
+                if (day.blocks.isNotEmpty()) {
+                    sb.appendLine("Main set:")
+                    day.blocks.forEach { sb.appendLine("- ${SessionDraftReducer.formatCompactBlockSummary(it)}") }
+                } else if (day.mainSetText.isNotBlank()) {
+                    sb.appendLine("Main set: ${day.mainSetText}")
+                }
+                if (day.activityItems.isNotEmpty()) {
+                    sb.appendLine("Activities: ${day.activityItems.joinToString(", ") { SessionBuilder.formatRoutineItem(it) }}")
+                }
+                if (day.cooldownItems.isNotEmpty()) {
+                    sb.appendLine("Cool-down: ${day.cooldownItems.joinToString(", ") { SessionBuilder.formatRoutineItem(it) }}")
+                } else if (day.cooldownText.isNotBlank()) {
+                    sb.appendLine("Cool-down: ${day.cooldownText}")
+                }
+                val locLoop = locationsById[day.locationId]?.loopLengthMeters
+                val effLoop = day.loopLengthMeters?.takeIf { it > 0L } ?: locLoop?.takeIf { it > 0L }
+                val totalDist = PlanDomain.effectiveDistanceMeters(day, locLoop)
+                val meta = mutableListOf<String>()
+                if (effLoop != null && effLoop > 0L) meta.add("1 loop = ${CoachFormat.formatNumber(effLoop)} m")
+                if (totalDist > 0L) meta.add("Total: ${SessionBuilder.formatDistance(totalDist)}")
+                if (meta.isNotEmpty()) sb.appendLine(meta.joinToString(" · "))
+                if (day.notes.isNotBlank()) sb.appendLine("Note: ${day.notes}")
+            }
+        sb.appendLine()
         sb.appendLine("Please arrive 10 minutes early with water and running shoes.")
         return sb.toString().trim()
     }
@@ -302,5 +357,19 @@ object CoachIntents {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("RUN 360 Message", text))
         Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    }
+
+    fun openHttpsUrl(context: Context, url: String) {
+        val clean = url.trim()
+        if (!clean.startsWith("https://")) {
+            Toast.makeText(context, "Only secure HTTPS links can be opened.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(clean))
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not open browser.", Toast.LENGTH_SHORT).show()
+        }
     }
 }

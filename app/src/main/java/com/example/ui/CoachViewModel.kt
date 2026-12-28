@@ -24,6 +24,7 @@ import com.example.domain.FeeCalculator
 import com.example.domain.MessageComposer
 import com.example.domain.ParentBalanceRow
 import com.example.domain.SessionBuilder
+import com.example.domain.SessionDraftState
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -153,6 +154,9 @@ class CoachViewModel(
     private val _pendingSessionPrefill = MutableStateFlow<SessionPrefill?>(null)
     val pendingSessionPrefill = _pendingSessionPrefill.asStateFlow()
 
+    private val _sessionDraft = MutableStateFlow(SessionDraftState())
+    val sessionDraft = _sessionDraft.asStateFlow()
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy = _isBusy.asStateFlow()
 
@@ -263,6 +267,20 @@ class CoachViewModel(
         val current = _pendingSessionPrefill.value
         _pendingSessionPrefill.value = null
         return current
+    }
+
+    fun updateSessionDraft(transform: (SessionDraftState) -> SessionDraftState) {
+        _sessionDraft.value = transform(_sessionDraft.value)
+    }
+
+    fun resetSessionDraft(defaultLocationId: String = "", defaultLoopMeters: String = "") {
+        _sessionDraft.value = SessionDraftState(
+            initialized = true,
+            dateIso = CoachFormat.todayIso(),
+            timeText = CoachFormat.nowTimeText(),
+            locationId = defaultLocationId,
+            loopLengthMetersText = defaultLoopMeters,
+        )
     }
 
     private fun runMutation(
@@ -501,6 +519,7 @@ class CoachViewModel(
                         repository.markPlanDayCompleted(currentUserId, plan, sourcePlanDayIndex)
                     }
                 }
+                _sessionDraft.value = SessionDraftState()
                 _isBusy.value = false
                 emitNotice("Session saved")
                 onSaved(id)

@@ -70,7 +70,7 @@ fun RoutineChecklistSection(
     onToggleItem: (String) -> Unit,
     onUpdateItem: (RoutineItem) -> Unit,
     onAddCustomItem: (String) -> Unit,
-    addButtonLabel: String = "+ Add my own",
+    addButtonLabel: String = "Add my own",
     defaultUnit: String = "min",
     testTagPrefix: String = "routine",
 ) {
@@ -85,10 +85,17 @@ fun RoutineChecklistSection(
             FilterChip(
                 selected = selected,
                 onClick = { onToggleItem(name) },
-                label = { Text(name) },
+                label = {
+                    Text(
+                        text = name,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    )
+                },
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = CoachTealSoft,
-                    selectedLabelColor = CoachTeal,
+                    selectedContainerColor = CoachTeal,
+                    selectedLabelColor = CoachSurface,
+                    containerColor = CoachSurface,
+                    labelColor = CoachText,
                 ),
                 modifier = Modifier.testTag("${testTagPrefix}_chip_${name.lowercase().replace(" ", "_")}"),
             )
@@ -96,83 +103,67 @@ fun RoutineChecklistSection(
         FilterChip(
             selected = false,
             onClick = { showAddDialog = true },
-            leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            label = { Text(addButtonLabel.removePrefix("+ ")) },
+            leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp), tint = CoachTeal) },
+            label = { Text(addButtonLabel.removePrefix("+ "), color = CoachTeal) },
             modifier = Modifier.testTag("${testTagPrefix}_add_custom_button"),
         )
     }
 
     if (selectedItems.isNotEmpty()) {
         Spacer(modifier = Modifier.height(6.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             selectedItems.forEach { item ->
+                val activeUnit = item.unit.ifBlank { defaultUnit }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = CoachTealSoft.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, CoachTeal.copy(alpha = 0.25f)),
+                    shape = RoundedCornerShape(12.dp),
+                    color = CoachTealSoft.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, CoachTeal.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CoachText,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = item.amount,
+                            onValueChange = { v ->
+                                val filtered = v.filter { it.isDigit() || it == '/' || it == '.' }
+                                onUpdateItem(item.copy(amount = filtered, unit = activeUnit))
+                            },
+                            placeholder = { Text("Qty") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.width(68.dp),
+                        )
+                        Surface(
+                            onClick = {
+                                val units = SessionBuilder.ROUTINE_UNITS
+                                val nextIdx = (units.indexOf(activeUnit) + 1) % units.size
+                                onUpdateItem(item.copy(unit = units[nextIdx]))
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = CoachTeal,
+                            modifier = Modifier.height(48.dp),
                         ) {
                             Text(
-                                text = item.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = CoachText,
-                                modifier = Modifier.weight(1f),
+                                text = activeUnit,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = CoachSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
                             )
-                            IconButton(
-                                onClick = { onToggleItem(item.name) },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = "Remove ${item.name}",
-                                    tint = CoachTextMuted,
-                                )
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedTextField(
-                                value = item.amount,
-                                onValueChange = { v ->
-                                    val filtered = v.filter { it.isDigit() || it == '/' || it == '.' }
-                                    val unit = item.unit.ifBlank { defaultUnit }
-                                    onUpdateItem(item.copy(amount = filtered, unit = unit))
-                                },
-                                label = { Text("Opt. qty") },
-                                placeholder = { Text("e.g. 10") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.width(100.dp),
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                SessionBuilder.ROUTINE_UNITS.forEach { u ->
-                                    val active = item.unit.ifBlank { defaultUnit } == u
-                                    FilterChip(
-                                        selected = active,
-                                        onClick = { onUpdateItem(item.copy(unit = u)) },
-                                        label = { Text(u) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = CoachTeal,
-                                            selectedLabelColor = CoachSurface,
-                                        ),
-                                    )
-                                }
-                            }
                         }
                     }
                 }

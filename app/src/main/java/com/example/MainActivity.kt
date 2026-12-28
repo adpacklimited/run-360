@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -154,10 +155,49 @@ private fun AuthenticatedCoachApp(
     )
 
     val data by viewModel.state.collectAsStateWithLifecycle()
+    val sessionDraft by viewModel.sessionDraft.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val backStack = remember { mutableStateListOf<CoachRoute>(CoachRoute.Home) }
+    var savedRouteKeys by rememberSaveable { mutableStateOf(arrayListOf("home")) }
+    val backStack = remember {
+        mutableStateListOf<CoachRoute>().apply {
+            savedRouteKeys.forEach { keyStr ->
+                val route = when {
+                    keyStr == "home" -> CoachRoute.Home
+                    keyStr == "athletes" -> CoachRoute.Athletes
+                    keyStr.startsWith("child:") -> CoachRoute.ChildDetail(keyStr.removePrefix("child:"))
+                    keyStr.startsWith("addchild:") -> CoachRoute.AddEditChild(keyStr.removePrefix("addchild:").ifBlank { null })
+                    keyStr == "logsession" -> CoachRoute.LogSession
+                    keyStr == "plans" -> CoachRoute.Plans
+                    keyStr == "messages" -> CoachRoute.Messages
+                    keyStr == "payments" -> CoachRoute.Payments
+                    keyStr == "settings" -> CoachRoute.Settings
+                    else -> CoachRoute.Home
+                }
+                add(route)
+            }
+            if (isEmpty()) add(CoachRoute.Home)
+        }
+    }
     val currentRoute = backStack.lastOrNull() ?: CoachRoute.Home
     val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    fun syncRouteKeys() {
+        savedRouteKeys = ArrayList(
+            backStack.map { r ->
+                when (r) {
+                    CoachRoute.Home -> "home"
+                    CoachRoute.Athletes -> "athletes"
+                    is CoachRoute.ChildDetail -> "child:${r.childId}"
+                    is CoachRoute.AddEditChild -> "addchild:${r.childId.orEmpty()}"
+                    CoachRoute.LogSession -> "logsession"
+                    CoachRoute.Plans -> "plans"
+                    CoachRoute.Messages -> "messages"
+                    CoachRoute.Payments -> "payments"
+                    CoachRoute.Settings -> "settings"
+                }
+            }
+        )
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.notices.collect { notice ->
@@ -174,10 +214,14 @@ private fun AuthenticatedCoachApp(
 
     fun push(route: CoachRoute) {
         backStack.add(route)
+        syncRouteKeys()
     }
 
     fun pop() {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+        if (backStack.size > 1) {
+            backStack.removeAt(backStack.lastIndex)
+            syncRouteKeys()
+        }
     }
 
     fun sendTermsForChild(child: Child) {
@@ -302,7 +346,16 @@ private fun AuthenticatedCoachApp(
                         val prefill = remember { viewModel.consumeSessionPrefill() }
                         LogSessionScreen(
                             data = data,
+                            draft = sessionDraft,
                             prefill = prefill,
+                            onUpdateDraft = { transform -> viewModel.updateSessionDraft(transform) },
+                            onResetDraft = {
+                                val defaultLoc = data.activeLocations.firstOrNull()
+                                viewModel.resetSessionDraft(
+                                    defaultLocationId = defaultLoc?.id.orEmpty(),
+                                    defaultLoopMeters = defaultLoc?.loopLengthMeters?.toString().orEmpty(),
+                                )
+                            },
                             onBack = { pop() },
                             onSaveLocation = { name, loopLen, cb -> viewModel.saveLocation(name, "", loopLen, cb) },
                             onSaveTemplate = { viewModel.saveTemplate(it) },
@@ -317,6 +370,7 @@ private fun AuthenticatedCoachApp(
                                     )
                                 )
                                 backStack.removeAt(backStack.lastIndex)
+                                syncRouteKeys()
                                 push(CoachRoute.Messages)
                             },
                             onAddCustomWarmupItem = { viewModel.addCustomWarmupItem(it) },

@@ -1,0 +1,6 @@
+{
+  "name": "RUN 360",
+  "description": "Youth running and bike coaching app for Nairobi with athlete medical notes, quick session logging, training plans, privacy-safe parent messages, results tracking, and KES fee management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

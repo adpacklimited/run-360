@@ -1,0 +1,286 @@
+{
+  "entities": {
+    "CoachProfile": {
+      "title": "CoachProfile",
+      "description": "Coach settings, fee model, term dates, and preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "coachName": { "type": "string" },
+        "feeModel": { "type": "string", "enum": ["PER_SESSION", "MONTHLY", "PER_TERM"] },
+        "defaultFeeKes": { "type": "integer" },
+        "siblingDiscountType": { "type": "string", "enum": ["NONE", "PERCENT", "FIXED_KES"] },
+        "siblingDiscountValue": { "type": "integer" },
+        "termStartDate": { "type": "string" },
+        "termEndDate": { "type": "string" },
+        "activeTermsVersionId": { "type": "string" },
+        "customSessionTypes": { "type": "array" },
+        "testDataSeeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Set with FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set with FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "coachName", "feeModel", "defaultFeeKes", "siblingDiscountType", "siblingDiscountValue", "testDataSeeded", "createdAt", "updatedAt"]
+    },
+    "School": {
+      "title": "School",
+      "description": "Partner school attended by athletes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "active": { "type": "boolean" },
+        "sampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "active", "sampleData", "createdAt", "updatedAt"]
+    },
+    "Location": {
+      "title": "Location",
+      "description": "Training location such as Karura Forest or Nyayo Stadium.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "notes": { "type": "string" },
+        "active": { "type": "boolean" },
+        "sampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "active", "sampleData", "createdAt", "updatedAt"]
+    },
+    "Squad": {
+      "title": "Squad",
+      "description": "Training group by age or ability with optional fee override.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "feeOverrideKes": { "type": "integer" },
+        "feeOverrideModel": { "type": "string", "enum": ["PER_SESSION", "MONTHLY", "PER_TERM"] },
+        "active": { "type": "boolean" },
+        "sampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "active", "sampleData", "createdAt", "updatedAt"]
+    },
+    "Child": {
+      "title": "Child",
+      "description": "Athlete record with medical notes, parent contacts, and privacy consent.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "firstName": { "type": "string" },
+        "lastName": { "type": "string" },
+        "schoolId": { "type": "string" },
+        "dobIso": { "type": "string" },
+        "ageFallback": { "type": "integer" },
+        "squadIds": { "type": "array" },
+        "parents": { "type": "array" },
+        "medicalNotes": { "type": "string" },
+        "emergencyContactName": { "type": "string" },
+        "emergencyContactPhone": { "type": "string" },
+        "nameShareAllowed": { "type": "boolean" },
+        "termsStatus": { "type": "string", "enum": ["not_sent", "waiting", "accepted"] },
+        "termsAcceptedAtIso": { "type": "string" },
+        "feeOverrideKes": { "type": "integer" },
+        "feeOverrideModel": { "type": "string", "enum": ["PER_SESSION", "MONTHLY", "PER_TERM"] },
+        "active": { "type": "boolean" },
+        "sampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "firstName", "schoolId", "nameShareAllowed", "termsStatus", "active", "sampleData", "createdAt", "updatedAt"]
+    },
+    "Routine": {
+      "title": "Routine",
+      "description": "Saved warm-up or cool-down routine.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["warmup", "cooldown"] },
+        "name": { "type": "string" },
+        "steps": { "type": "string" },
+        "sampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "kind", "name", "steps", "sampleData", "createdAt", "updatedAt"]
+    },
+    "SessionTemplate": {
+      "title": "SessionTemplate",
+      "description": "Reusable saved session template.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "warmupId": { "type": "string" },
+        "mainSet": { "type": "string" },
+        "cooldownId": { "type": "string" },
+        "distanceMeters": { "type": "integer" },
+        "durationMinutes": { "type": "integer" },
+        "notes": { "type": "string" },
+        "sampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "type", "mainSet", "sampleData", "createdAt", "updatedAt"]
+    },
+    "TrainingSession": {
+      "title": "TrainingSession",
+      "description": "Logged training session with attendance, notes, and recorded times.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateIso": { "type": "string" },
+        "timeText": { "type": "string" },
+        "locationId": { "type": "string" },
+        "squadIds": { "type": "array" },
+        "childIds": { "type": "array" },
+        "warmupId": { "type": "string" },
+        "warmupText": { "type": "string" },
+        "type": { "type": "string" },
+        "mainSet": { "type": "string" },
+        "distanceMeters": { "type": "integer" },
+        "durationMinutes": { "type": "integer" },
+        "cooldownId": { "type": "string" },
+        "cooldownText": { "type": "string" },
+        "groupNote": { "type": "string" },
+        "childNotes": { "type": "object" },
+        "times": { "type": "array" },
+        "sampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dateIso", "type", "mainSet", "sampleData", "createdAt", "updatedAt"]
+    },
+    "TrainingPlan": {
+      "title": "TrainingPlan",
+      "description": "Planned single session or week schedule.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "startDateIso": { "type": "string" },
+        "endDateIso": { "type": "string" },
+        "squadIds": { "type": "array" },
+        "childIds": { "type": "array" },
+        "days": { "type": "array" },
+        "sampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "startDateIso", "sampleData", "createdAt", "updatedAt"]
+    },
+    "RaceResult": {
+      "title": "RaceResult",
+      "description": "Sports day or race result for an athlete.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "childId": { "type": "string" },
+        "event": { "type": "string" },
+        "dateIso": { "type": "string" },
+        "distance": { "type": "string" },
+        "timeDisplay": { "type": "string" },
+        "timeMs": { "type": "integer" },
+        "position": { "type": "string" },
+        "notes": { "type": "string" },
+        "sampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "childId", "event", "dateIso", "sampleData", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Payment or reversing entry in KES.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "childIds": { "type": "array" },
+        "parentName": { "type": "string" },
+        "amountKes": { "type": "integer" },
+        "dateIso": { "type": "string" },
+        "method": { "type": "string", "enum": ["M-Pesa", "Cash", "Bank"] },
+        "mpesaCode": { "type": "string" },
+        "note": { "type": "string" },
+        "reversal": { "type": "boolean" },
+        "reversesPaymentId": { "type": "string" },
+        "sampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "childIds", "amountKes", "dateIso", "method", "reversal", "sampleData", "createdAt", "updatedAt"]
+    },
+    "TermsVersion": {
+      "title": "TermsVersion",
+      "description": "Versioned parent terms text.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "versionNumber": { "type": "integer" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "versionNumber", "text", "createdAt", "updatedAt"]
+    },
+    "TermsAcceptance": {
+      "title": "TermsAcceptance",
+      "description": "In-app recorded parent acceptance and name-sharing consent.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "childId": { "type": "string" },
+        "parentName": { "type": "string" },
+        "versionId": { "type": "string" },
+        "versionNumber": { "type": "integer" },
+        "acceptedAtIso": { "type": "string" },
+        "nameShareAllowed": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "childId", "versionId", "versionNumber", "acceptedAtIso", "nameShareAllowed", "createdAt", "updatedAt"]
+    },
+    "MessageLog": {
+      "title": "MessageLog",
+      "description": "Audit log of parent messages prepared by the coach.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateIso": { "type": "string" },
+        "timeText": { "type": "string" },
+        "type": { "type": "string" },
+        "recipients": { "type": "string" },
+        "namesShown": { "type": "boolean" },
+        "channel": { "type": "string" },
+        "preview": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dateIso", "type", "namesShown", "channel", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{profileId}": { "schema": { "$ref": "#/entities/CoachProfile" }, "description": "Coach settings document" },
+    "/users/{userId}/schools/{schoolId}": { "schema": { "$ref": "#/entities/School" }, "description": "Schools list" },
+    "/users/{userId}/locations/{locationId}": { "schema": { "$ref": "#/entities/Location" }, "description": "Training locations list" },
+    "/users/{userId}/squads/{squadId}": { "schema": { "$ref": "#/entities/Squad" }, "description": "Squads list" },
+    "/users/{userId}/children/{childId}": { "schema": { "$ref": "#/entities/Child" }, "description": "Athlete records" },
+    "/users/{userId}/routines/{routineId}": { "schema": { "$ref": "#/entities/Routine" }, "description": "Saved warm-ups and cool-downs" },
+    "/users/{userId}/sessionTemplates/{templateId}": { "schema": { "$ref": "#/entities/SessionTemplate" }, "description": "Reusable session templates" },
+    "/users/{userId}/sessions/{sessionId}": { "schema": { "$ref": "#/entities/TrainingSession" }, "description": "Logged sessions" },
+    "/users/{userId}/plans/{planId}": { "schema": { "$ref": "#/entities/TrainingPlan" }, "description": "Training plans" },
+    "/users/{userId}/results/{resultId}": { "schema": { "$ref": "#/entities/RaceResult" }, "description": "Sports day and race results" },
+    "/users/{userId}/payments/{paymentId}": { "schema": { "$ref": "#/entities/Payment" }, "description": "Payments and reversals" },
+    "/users/{userId}/termsVersions/{versionId}": { "schema": { "$ref": "#/entities/TermsVersion" }, "description": "Editable versioned terms" },
+    "/users/{userId}/termsAcceptances/{acceptanceId}": { "schema": { "$ref": "#/entities/TermsAcceptance" }, "description": "Parent consent records" },
+    "/users/{userId}/messageLogs/{logId}": { "schema": { "$ref": "#/entities/MessageLog" }, "description": "Prepared message log" }
+  }
+}

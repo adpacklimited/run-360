@@ -1,0 +1,439 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptInt(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptStringList(data, field, maxSize) {
+      return !(field in data) || (data[field] is list && data[field].size() <= maxSize && (data[field].size() == 0 || data[field][0] is string));
+    }
+
+    function isOptFeeModel(data, field) {
+      return !(field in data) || data[field] in ['PER_SESSION', 'MONTHLY', 'PER_TERM'];
+    }
+
+    function hasValidTimestampsOnCreate(data) {
+      return data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function hasValidTimestampsOnUpdate(data) {
+      return data.createdAt == existing().createdAt &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // Validation helpers (Anti-Update-Gap)
+    function isValidProfile(data, userId) {
+      return data.userId == userId &&
+             data.coachName is string && data.coachName.size() <= 80 &&
+             data.feeModel in ['PER_SESSION', 'MONTHLY', 'PER_TERM'] &&
+             data.defaultFeeKes is int && data.defaultFeeKes >= 0 && data.defaultFeeKes <= 1000000 &&
+             data.siblingDiscountType in ['NONE', 'PERCENT', 'FIXED_KES'] &&
+             data.siblingDiscountValue is int && data.siblingDiscountValue >= 0 && data.siblingDiscountValue <= 100000 &&
+             isOptString(data, 'termStartDate', 20) &&
+             isOptString(data, 'termEndDate', 20) &&
+             isOptString(data, 'activeTermsVersionId', 128) &&
+             isOptStringList(data, 'customSessionTypes', 20) &&
+             data.testDataSeeded is bool;
+    }
+
+    function isValidSchool(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.active is bool &&
+             data.sampleData is bool;
+    }
+
+    function isValidLocation(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             isOptString(data, 'notes', 300) &&
+             data.active is bool &&
+             data.sampleData is bool;
+    }
+
+    function isValidSquad(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             isOptString(data, 'description', 300) &&
+             isOptInt(data, 'feeOverrideKes', 0, 1000000) &&
+             isOptFeeModel(data, 'feeOverrideModel') &&
+             data.active is bool &&
+             data.sampleData is bool;
+    }
+
+    function isValidChild(data, userId) {
+      return data.userId == userId &&
+             data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80 &&
+             isOptString(data, 'lastName', 80) &&
+             data.schoolId is string && data.schoolId.size() >= 1 && data.schoolId.size() <= 128 &&
+             isOptString(data, 'dobIso', 20) &&
+             isOptInt(data, 'ageFallback', 0, 30) &&
+             isOptStringList(data, 'squadIds', 20) &&
+             (!( 'parents' in data ) || (data.parents is list && data.parents.size() <= 2)) &&
+             isOptString(data, 'medicalNotes', 500) &&
+             isOptString(data, 'emergencyContactName', 100) &&
+             isOptString(data, 'emergencyContactPhone', 30) &&
+             data.nameShareAllowed is bool &&
+             data.termsStatus in ['not_sent', 'waiting', 'accepted'] &&
+             isOptString(data, 'termsAcceptedAtIso', 40) &&
+             isOptInt(data, 'feeOverrideKes', 0, 1000000) &&
+             isOptFeeModel(data, 'feeOverrideModel') &&
+             data.active is bool &&
+             data.sampleData is bool;
+    }
+
+    function isValidRoutine(data, userId) {
+      return data.userId == userId &&
+             data.kind in ['warmup', 'cooldown'] &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.steps is string && data.steps.size() <= 1000 &&
+             data.sampleData is bool;
+    }
+
+    function isValidSessionTemplate(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.type is string && data.type.size() >= 1 && data.type.size() <= 60 &&
+             isOptString(data, 'warmupId', 128) &&
+             data.mainSet is string && data.mainSet.size() <= 800 &&
+             isOptString(data, 'cooldownId', 128) &&
+             isOptInt(data, 'distanceMeters', 0, 200000) &&
+             isOptInt(data, 'durationMinutes', 0, 600) &&
+             isOptString(data, 'notes', 500) &&
+             data.sampleData is bool;
+    }
+
+    function isValidSession(data, userId) {
+      return data.userId == userId &&
+             data.dateIso is string && data.dateIso.size() >= 1 && data.dateIso.size() <= 20 &&
+             isOptString(data, 'timeText', 20) &&
+             isOptString(data, 'locationId', 128) &&
+             isOptStringList(data, 'squadIds', 20) &&
+             isOptStringList(data, 'childIds', 200) &&
+             isOptString(data, 'warmupId', 128) &&
+             isOptString(data, 'warmupText', 1000) &&
+             data.type is string && data.type.size() >= 1 && data.type.size() <= 60 &&
+             data.mainSet is string && data.mainSet.size() <= 800 &&
+             isOptInt(data, 'distanceMeters', 0, 200000) &&
+             isOptInt(data, 'durationMinutes', 0, 600) &&
+             isOptString(data, 'cooldownId', 128) &&
+             isOptString(data, 'cooldownText', 1000) &&
+             isOptString(data, 'groupNote', 1000) &&
+             (!( 'childNotes' in data ) || (data.childNotes is map && data.childNotes.size() <= 200)) &&
+             (!( 'times' in data ) || (data.times is list && data.times.size() <= 200)) &&
+             data.sampleData is bool;
+    }
+
+    function isValidPlan(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.startDateIso is string && data.startDateIso.size() >= 1 && data.startDateIso.size() <= 20 &&
+             isOptString(data, 'endDateIso', 20) &&
+             isOptStringList(data, 'squadIds', 20) &&
+             isOptStringList(data, 'childIds', 200) &&
+             (!( 'days' in data ) || (data.days is list && data.days.size() <= 31)) &&
+             data.sampleData is bool;
+    }
+
+    function isValidResult(data, userId) {
+      return data.userId == userId &&
+             data.childId is string && data.childId.size() >= 1 && data.childId.size() <= 128 &&
+             data.event is string && data.event.size() >= 1 && data.event.size() <= 160 &&
+             data.dateIso is string && data.dateIso.size() >= 1 && data.dateIso.size() <= 20 &&
+             isOptString(data, 'distance', 40) &&
+             isOptString(data, 'timeDisplay', 30) &&
+             isOptInt(data, 'timeMs', 0, 86400000) &&
+             isOptString(data, 'position', 40) &&
+             isOptString(data, 'notes', 300) &&
+             data.sampleData is bool;
+    }
+
+    function isValidPayment(data, userId) {
+      return data.userId == userId &&
+             data.childIds is list && data.childIds.size() >= 1 && data.childIds.size() <= 20 && data.childIds[0] is string &&
+             isOptString(data, 'parentName', 120) &&
+             data.amountKes is int && data.amountKes >= -10000000 && data.amountKes <= 10000000 &&
+             data.dateIso is string && data.dateIso.size() >= 1 && data.dateIso.size() <= 20 &&
+             data.method in ['M-Pesa', 'Cash', 'Bank'] &&
+             isOptString(data, 'mpesaCode', 40) &&
+             isOptString(data, 'note', 300) &&
+             data.reversal is bool &&
+             isOptString(data, 'reversesPaymentId', 128) &&
+             data.sampleData is bool;
+    }
+
+    function isValidTermsVersion(data, userId) {
+      return data.userId == userId &&
+             data.versionNumber is int && data.versionNumber >= 1 && data.versionNumber <= 1000 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 8000;
+    }
+
+    function isValidTermsAcceptance(data, userId) {
+      return data.userId == userId &&
+             data.childId is string && data.childId.size() >= 1 && data.childId.size() <= 128 &&
+             isOptString(data, 'parentName', 120) &&
+             data.versionId is string && data.versionId.size() >= 1 && data.versionId.size() <= 128 &&
+             data.versionNumber is int && data.versionNumber >= 1 && data.versionNumber <= 1000 &&
+             data.acceptedAtIso is string && data.acceptedAtIso.size() >= 1 && data.acceptedAtIso.size() <= 40 &&
+             data.nameShareAllowed is bool &&
+             isOptString(data, 'notes', 300);
+    }
+
+    function isValidMessageLog(data, userId) {
+      return data.userId == userId &&
+             data.dateIso is string && data.dateIso.size() >= 1 && data.dateIso.size() <= 20 &&
+             isOptString(data, 'timeText', 20) &&
+             data.type is string && data.type.size() >= 1 && data.type.size() <= 60 &&
+             isOptString(data, 'recipients', 300) &&
+             data.namesShown is bool &&
+             data.channel is string && data.channel.size() >= 1 && data.channel.size() <= 40 &&
+             isOptString(data, 'preview', 500);
+    }
+
+    // Strict per-coach multi-tenant isolation under /users/{userId}
+    match /users/{userId} {
+      match /profile/{profileId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(profileId);
+        allow create: if isOwner(userId) && isValidId(profileId) &&
+                         isValidProfile(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'coachName', 'feeModel', 'defaultFeeKes', 'siblingDiscountType', 'siblingDiscountValue', 'testDataSeeded', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'coachName', 'feeModel', 'defaultFeeKes', 'siblingDiscountType', 'siblingDiscountValue', 'termStartDate', 'termEndDate', 'activeTermsVersionId', 'customSessionTypes', 'testDataSeeded', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(profileId) &&
+                         isValidProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['coachName', 'feeModel', 'defaultFeeKes', 'siblingDiscountType', 'siblingDiscountValue', 'termStartDate', 'termEndDate', 'activeTermsVersionId', 'customSessionTypes', 'testDataSeeded', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(profileId);
+      }
+
+      match /schools/{schoolId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(schoolId);
+        allow create: if isOwner(userId) && isValidId(schoolId) &&
+                         isValidSchool(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(schoolId) &&
+                         isValidSchool(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'active', 'sampleData', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(schoolId) && existing().sampleData == true;
+      }
+
+      match /locations/{locationId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(locationId);
+        allow create: if isOwner(userId) && isValidId(locationId) &&
+                         isValidLocation(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'notes', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(locationId) &&
+                         isValidLocation(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'active', 'sampleData', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(locationId) && existing().sampleData == true;
+      }
+
+      match /squads/{squadId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(squadId);
+        allow create: if isOwner(userId) && isValidId(squadId) &&
+                         isValidSquad(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'description', 'feeOverrideKes', 'feeOverrideModel', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(squadId) &&
+                         isValidSquad(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'feeOverrideKes', 'feeOverrideModel', 'active', 'sampleData', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(squadId) && existing().sampleData == true;
+      }
+
+      match /children/{childId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(childId);
+        allow create: if isOwner(userId) && isValidId(childId) &&
+                         isValidChild(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'firstName', 'schoolId', 'nameShareAllowed', 'termsStatus', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'firstName', 'lastName', 'schoolId', 'dobIso', 'ageFallback', 'squadIds', 'parents', 'medicalNotes', 'emergencyContactName', 'emergencyContactPhone', 'nameShareAllowed', 'termsStatus', 'termsAcceptedAtIso', 'feeOverrideKes', 'feeOverrideModel', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(childId) &&
+                         isValidChild(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'schoolId', 'dobIso', 'ageFallback', 'squadIds', 'parents', 'medicalNotes', 'emergencyContactName', 'emergencyContactPhone', 'nameShareAllowed', 'termsStatus', 'termsAcceptedAtIso', 'feeOverrideKes', 'feeOverrideModel', 'active', 'sampleData', 'updatedAt']);
+        // No deletion of real child history; only sample test records may be cleared
+        allow delete: if isOwner(userId) && isValidId(childId) && existing().sampleData == true;
+      }
+
+      match /routines/{routineId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(routineId);
+        allow create: if isOwner(userId) && isValidId(routineId) &&
+                         isValidRoutine(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'kind', 'name', 'steps', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'kind', 'name', 'steps', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(routineId) &&
+                         isValidRoutine(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'name', 'steps', 'sampleData', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(routineId);
+      }
+
+      match /sessionTemplates/{templateId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(templateId);
+        allow create: if isOwner(userId) && isValidId(templateId) &&
+                         isValidSessionTemplate(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'type', 'mainSet', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'type', 'warmupId', 'mainSet', 'cooldownId', 'distanceMeters', 'durationMinutes', 'notes', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(templateId) &&
+                         isValidSessionTemplate(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'warmupId', 'mainSet', 'cooldownId', 'distanceMeters', 'durationMinutes', 'notes', 'sampleData', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(templateId);
+      }
+
+      match /sessions/{sessionId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow create: if isOwner(userId) && isValidId(sessionId) &&
+                         isValidSession(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'dateIso', 'type', 'mainSet', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'dateIso', 'timeText', 'locationId', 'squadIds', 'childIds', 'warmupId', 'warmupText', 'type', 'mainSet', 'distanceMeters', 'durationMinutes', 'cooldownId', 'cooldownText', 'groupNote', 'childNotes', 'times', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(sessionId) &&
+                         isValidSession(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['dateIso', 'timeText', 'locationId', 'squadIds', 'childIds', 'warmupId', 'warmupText', 'type', 'mainSet', 'distanceMeters', 'durationMinutes', 'cooldownId', 'cooldownText', 'groupNote', 'childNotes', 'times', 'sampleData', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(sessionId) && existing().sampleData == true;
+      }
+
+      match /plans/{planId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(planId);
+        allow create: if isOwner(userId) && isValidId(planId) &&
+                         isValidPlan(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'startDateIso', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'startDateIso', 'endDateIso', 'squadIds', 'childIds', 'days', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(planId) &&
+                         isValidPlan(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'startDateIso', 'endDateIso', 'squadIds', 'childIds', 'days', 'sampleData', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(planId);
+      }
+
+      match /results/{resultId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(resultId);
+        allow create: if isOwner(userId) && isValidId(resultId) &&
+                         isValidResult(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'childId', 'event', 'dateIso', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'childId', 'event', 'dateIso', 'distance', 'timeDisplay', 'timeMs', 'position', 'notes', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(resultId) &&
+                         isValidResult(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['childId', 'event', 'dateIso', 'distance', 'timeDisplay', 'timeMs', 'position', 'notes', 'sampleData', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(resultId) && existing().sampleData == true;
+      }
+
+      match /payments/{paymentId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(paymentId);
+        allow create: if isOwner(userId) && isValidId(paymentId) &&
+                         isValidPayment(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'childIds', 'amountKes', 'dateIso', 'method', 'reversal', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'childIds', 'parentName', 'amountKes', 'dateIso', 'method', 'mpesaCode', 'note', 'reversal', 'reversesPaymentId', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        // Payments are append-only (corrected via reversing entry, never mutated or silently deleted)
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(paymentId) && existing().sampleData == true;
+      }
+
+      match /termsVersions/{versionId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(versionId);
+        allow create: if isOwner(userId) && isValidId(versionId) &&
+                         isValidTermsVersion(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'versionNumber', 'text', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'versionNumber', 'text', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /termsAcceptances/{acceptanceId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(acceptanceId);
+        allow create: if isOwner(userId) && isValidId(acceptanceId) &&
+                         isValidTermsAcceptance(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'childId', 'versionId', 'versionNumber', 'acceptedAtIso', 'nameShareAllowed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'childId', 'parentName', 'versionId', 'versionNumber', 'acceptedAtIso', 'nameShareAllowed', 'notes', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        // Consent records are immutable audit history
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /messageLogs/{logId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow create: if isOwner(userId) && isValidId(logId) &&
+                         isValidMessageLog(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'dateIso', 'type', 'namesShown', 'channel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'dateIso', 'timeText', 'type', 'recipients', 'namesShown', 'channel', 'preview', 'createdAt', 'updatedAt']) &&
+                         hasValidTimestampsOnCreate(incoming());
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

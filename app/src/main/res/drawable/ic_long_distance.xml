@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Road behind -->
+    <path
+        android:pathData="M6,38c8,-2 15,-2 22,0M10,33l4,-1M18,33l4,-1"
+        android:strokeWidth="2.0"
+        android:strokeColor="#0E7C66"
+        android:strokeLineCap="round" />
+    <!-- Runner mid-stride -->
+    <path
+        android:pathData="M30,11m-3.5,0a3.5,3.5 0,1 1,7 0a3.5,3.5 0,1 1,-7 0"
+        android:strokeWidth="2.2"
+        android:strokeColor="#0E7C66"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M28,15l-4,9l9,4l2,9M24,24l-9,6l-3,6M27,18l9,1M27,18l-8,-2"
+        android:strokeWidth="2.2"
+        android:strokeColor="#0E7C66"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Wheels -->
+    <path
+        android:pathData="M13,33m-6.5,0a6.5,6.5 0,1 1,13 0a6.5,6.5 0,1 1,-13 0"
+        android:strokeWidth="2.2"
+        android:strokeColor="#0E7C66"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M35,33m-6.5,0a6.5,6.5 0,1 1,13 0a6.5,6.5 0,1 1,-13 0"
+        android:strokeWidth="2.2"
+        android:strokeColor="#0E7C66"
+        android:strokeLineCap="round" />
+    <!-- Frame -->
+    <path
+        android:pathData="M13,33l9,-10h9l4,10M22,23l2,10h-11M31,23l-1,-4h4"
+        android:strokeWidth="2.2"
+        android:strokeColor="#0E7C66"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Rider -->
+    <path
+        android:pathData="M29,11m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0"
+        android:strokeWidth="2.2"
+        android:strokeColor="#0E7C66"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M21,21l6,-6l5,5"
+        android:strokeWidth="2.2"
+        android:strokeColor="#0E7C66"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

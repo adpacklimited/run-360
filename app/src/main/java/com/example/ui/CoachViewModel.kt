@@ -1,0 +1,505 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.Child
+import com.example.data.CoachProfile
+import com.example.data.CoachRepository
+import com.example.data.MessageLog
+import com.example.data.Payment
+import com.example.data.RaceResult
+import com.example.data.Routine
+import com.example.data.School
+import com.example.data.SessionTemplate
+import com.example.data.Squad
+import com.example.data.TermsAcceptance
+import com.example.data.TermsVersion
+import com.example.data.TrainingLocation
+import com.example.data.TrainingPlan
+import com.example.data.TrainingSession
+import com.example.domain.ChildBalance
+import com.example.domain.CoachFormat
+import com.example.domain.FeeCalculator
+import com.example.domain.MessageComposer
+import com.example.domain.ParentBalanceRow
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class CoachDataState(
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null,
+    val profile: CoachProfile = CoachProfile(),
+    val schools: List<School> = emptyList(),
+    val locations: List<TrainingLocation> = emptyList(),
+    val squads: List<Squad> = emptyList(),
+    val children: List<Child> = emptyList(),
+    val routines: List<Routine> = emptyList(),
+    val templates: List<SessionTemplate> = emptyList(),
+    val sessions: List<TrainingSession> = emptyList(),
+    val plans: List<TrainingPlan> = emptyList(),
+    val results: List<RaceResult> = emptyList(),
+    val payments: List<Payment> = emptyList(),
+    val termsVersions: List<TermsVersion> = emptyList(),
+    val termsAcceptances: List<TermsAcceptance> = emptyList(),
+    val messageLogs: List<MessageLog> = emptyList(),
+) {
+    val activeChildren: List<Child> get() = children.filter { it.active }.sortedBy { it.firstName.lowercase() }
+    val activeSchools: List<School> get() = schools.filter { it.active }.sortedBy { it.name.lowercase() }
+    val activeLocations: List<TrainingLocation> get() = locations.filter { it.active }.sortedBy { it.name.lowercase() }
+    val activeSquads: List<Squad> get() = squads.filter { it.active }.sortedBy { it.name.lowercase() }
+    val warmups: List<Routine> get() = routines.filter { it.kind == Routine.KIND_WARMUP }.sortedBy { it.name.lowercase() }
+    val cooldowns: List<Routine> get() = routines.filter { it.kind == Routine.KIND_COOLDOWN }.sortedBy { it.name.lowercase() }
+    val schoolsById: Map<String, String> get() = schools.associate { it.id to it.name }
+    val locationsById: Map<String, TrainingLocation> get() = locations.associateBy { it.id }
+    val squadsById: Map<String, Squad> get() = squads.associateBy { it.id }
+    val childrenById: Map<String, Child> get() = children.associateBy { it.id }
+    val templatesById: Map<String, SessionTemplate> get() = templates.associateBy { it.id }
+    val allSessionTypes: List<String> get() = (SessionTemplate.DEFAULT_TYPES + profile.customSessionTypes).distinct()
+    val currentTermsVersion: TermsVersion?
+        get() = termsVersions.firstOrNull { it.id == profile.activeTermsVersionId }
+            ?: termsVersions.maxByOrNull { it.versionNumber }
+
+    val childBalances: List<ChildBalance>
+        get() = FeeCalculator.calculateChildBalances(children, squads, sessions, payments, profile)
+
+    val parentBalances: List<ParentBalanceRow>
+        get() = FeeCalculator.groupByParent(childBalances)
+
+    val todayPlannedSession: Pair<TrainingPlan, Pair<Int, com.example.data.PlanDay>>?
+        get() {
+            val today = CoachFormat.todayIso()
+            plans.forEach { plan ->
+                plan.days.forEachIndexed { idx, day ->
+                    if (day.dateIso == today && !day.completed) return plan to (idx to day)
+                }
+            }
+            return null
+        }
+}
+
+data class MessageDraftRequest(
+    val type: String = MessageComposer.TYPE_SESSION_UPDATE,
+    val sessionId: String? = null,
+    val planId: String? = null,
+    val childId: String? = null,
+    val parentPhone: String = "",
+    val parentEmail: String = "",
+    val recipientLabel: String = "Parents group",
+    val prefilledText: String? = null,
+)
+
+data class SessionPrefill(
+    val dateIso: String = CoachFormat.todayIso(),
+    val timeText: String = CoachFormat.nowTimeText(),
+    val locationId: String = "",
+    val squadIds: List<String> = emptyList(),
+    val childIds: List<String> = emptyList(),
+    val templateId: String = "",
+    val sourcePlanId: String = "",
+    val sourcePlanDayIndex: Int = -1,
+)
+
+data class SnackNotice(
+    val message: String,
+    val undoLabel: String? = null,
+    val onUndo: (() -> Unit)? = null,
+)
+
+class CoachViewModel(
+    private val repository: CoachRepository,
+    val currentUserId: String,
+) : ViewModel() {
+
+    private val _notices = MutableSharedFlow<SnackNotice>(extraBufferCapacity = 8)
+    val notices = _notices.asSharedFlow()
+
+    private val _pendingMessage = MutableStateFlow<MessageDraftRequest?>(null)
+    val pendingMessage = _pendingMessage.asStateFlow()
+
+    private val _pendingSessionPrefill = MutableStateFlow<SessionPrefill?>(null)
+    val pendingSessionPrefill = _pendingSessionPrefill.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy = _isBusy.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.ensureInitializedAndSeeded(currentUserId).onFailure { err ->
+                Log.w(TAG, "Init seed warning", err)
+                emitNotice("Offline mode — changes will sync when signal returns.")
+            }
+        }
+    }
+
+    private fun <T> Flow<List<T>>.safeList(label: String): Flow<List<T>> =
+        catch { error ->
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing $label", fsError ?: error)
+            emit(emptyList())
+        }
+
+    private val coreGroupA = combine(
+        repository.observeProfile(currentUserId).catch { error ->
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing profile", fsError ?: error)
+            emit(null)
+        },
+        repository.observeSchools(currentUserId).safeList("schools"),
+        repository.observeLocations(currentUserId).safeList("locations"),
+        repository.observeSquads(currentUserId).safeList("squads"),
+        repository.observeChildren(currentUserId).safeList("children"),
+    ) { profile, schools, locations, squads, children ->
+        CoreA(profile, schools, locations, squads, children)
+    }
+
+    private val coreGroupB = combine(
+        repository.observeRoutines(currentUserId).safeList("routines"),
+        repository.observeTemplates(currentUserId).safeList("templates"),
+        repository.observeSessions(currentUserId).safeList("sessions"),
+        repository.observePlans(currentUserId).safeList("plans"),
+        repository.observeResults(currentUserId).safeList("results"),
+    ) { routines, templates, sessions, plans, results ->
+        CoreB(routines, templates, sessions, plans, results)
+    }
+
+    private val coreGroupC = combine(
+        repository.observePayments(currentUserId).safeList("payments"),
+        repository.observeTermsVersions(currentUserId).safeList("termsVersions"),
+        repository.observeTermsAcceptances(currentUserId).safeList("termsAcceptances"),
+        repository.observeMessageLogs(currentUserId).safeList("messageLogs"),
+    ) { payments, termsVersions, termsAcceptances, messageLogs ->
+        CoreC(payments, termsVersions, termsAcceptances, messageLogs)
+    }
+
+    val state: StateFlow<CoachDataState> = combine(coreGroupA, coreGroupB, coreGroupC) { a, b, c ->
+        CoachDataState(
+            isLoading = false,
+            profile = a.profile ?: CoachProfile(userId = currentUserId),
+            schools = a.schools,
+            locations = a.locations,
+            squads = a.squads,
+            children = a.children,
+            routines = b.routines,
+            templates = b.templates,
+            sessions = b.sessions.sortedWith(compareByDescending<TrainingSession> { it.dateIso }.thenByDescending { it.timeText }),
+            plans = b.plans.sortedByDescending { it.startDateIso },
+            results = b.results.sortedByDescending { it.dateIso },
+            payments = c.payments.sortedByDescending { it.dateIso },
+            termsVersions = c.termsVersions.sortedByDescending { it.versionNumber },
+            termsAcceptances = c.termsAcceptances.sortedByDescending { it.acceptedAtIso },
+            messageLogs = c.messageLogs.sortedWith(compareByDescending<MessageLog> { it.dateIso }.thenByDescending { it.timeText }),
+        )
+    }.catch { error ->
+        val fsError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (fsError == null && error is CancellationException) throw error
+        emit(CoachDataState(isLoading = false, errorMessage = (fsError ?: error).localizedMessage ?: "Could not load data"))
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = CoachDataState(isLoading = true),
+    )
+
+    private fun emitNotice(message: String, undoLabel: String? = null, onUndo: (() -> Unit)? = null) {
+        _notices.tryEmit(SnackNotice(message, undoLabel, onUndo))
+    }
+
+    fun requestMessageDraft(request: MessageDraftRequest) {
+        _pendingMessage.value = request
+    }
+
+    fun consumeMessageDraft(): MessageDraftRequest? {
+        val current = _pendingMessage.value
+        _pendingMessage.value = null
+        return current
+    }
+
+    fun requestSessionPrefill(prefill: SessionPrefill) {
+        _pendingSessionPrefill.value = prefill
+    }
+
+    fun consumeSessionPrefill(): SessionPrefill? {
+        val current = _pendingSessionPrefill.value
+        _pendingSessionPrefill.value = null
+        return current
+    }
+
+    private fun runMutation(
+        successMsg: String? = null,
+        errorPrefix: String = "Could not save",
+        block: suspend () -> Result<*>,
+        onSuccess: (() -> Unit)? = null,
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = block()
+            _isBusy.value = false
+            result.onSuccess {
+                if (!successMsg.isNullOrBlank()) emitNotice(successMsg)
+                onSuccess?.invoke()
+            }.onFailure { err ->
+                emitNotice("$errorPrefix: ${err.localizedMessage ?: "Please try again"}")
+            }
+        }
+    }
+
+    fun saveSchool(name: String, onSaved: (String) -> Unit = {}) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repository.saveSchool(currentUserId, name).onSuccess { id ->
+                emitNotice("Added school: $name")
+                onSaved(id)
+            }.onFailure { emitNotice("Could not add school.") }
+        }
+    }
+
+    fun saveLocation(name: String, notes: String = "", onSaved: (String) -> Unit = {}) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repository.saveLocation(currentUserId, name, notes).onSuccess { id ->
+                emitNotice("Added location: $name")
+                onSaved(id)
+            }.onFailure { emitNotice("Could not add location.") }
+        }
+    }
+
+    fun saveSquad(
+        squadId: String?,
+        name: String,
+        description: String,
+        feeOverrideKes: Long?,
+        feeOverrideModel: String?,
+        active: Boolean = true,
+        onSaved: () -> Unit = {},
+    ) {
+        runMutation(
+            successMsg = if (squadId.isNullOrBlank()) "Squad created" else "Squad updated",
+            block = { repository.saveSquad(currentUserId, squadId, name, description, feeOverrideKes, feeOverrideModel, active) },
+            onSuccess = onSaved,
+        )
+    }
+
+    fun saveChild(child: Child, onSaved: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.saveChild(currentUserId, child).onSuccess { id ->
+                _isBusy.value = false
+                emitNotice("${child.firstName} saved")
+                onSaved(id)
+            }.onFailure { err ->
+                _isBusy.value = false
+                emitNotice("Could not save athlete: ${err.localizedMessage ?: "Try again"}")
+            }
+        }
+    }
+
+    fun archiveChildWithUndo(child: Child) {
+        viewModelScope.launch {
+            repository.archiveChild(currentUserId, child.id, false).onSuccess {
+                emitNotice(
+                    message = "${child.firstName} archived (history kept)",
+                    undoLabel = "Undo",
+                    onUndo = {
+                        viewModelScope.launch {
+                            repository.archiveChild(currentUserId, child.id, true)
+                        }
+                    },
+                )
+            }.onFailure { emitNotice("Could not archive athlete.") }
+        }
+    }
+
+    fun restoreChild(child: Child) {
+        runMutation(
+            successMsg = "${child.firstName} restored",
+            block = { repository.archiveChild(currentUserId, child.id, true) },
+        )
+    }
+
+    fun markTermsWaiting(childId: String) {
+        viewModelScope.launch { repository.markTermsWaiting(currentUserId, childId) }
+    }
+
+    fun recordTermsAcceptance(
+        childId: String,
+        parentName: String,
+        nameShareAllowed: Boolean,
+        notes: String,
+        onDone: () -> Unit = {},
+    ) {
+        val version = state.value.currentTermsVersion
+        val versionId = version?.id ?: "terms_v1"
+        val versionNum = version?.versionNumber ?: 1L
+        runMutation(
+            successMsg = "Consent recorded",
+            block = {
+                repository.recordTermsAcceptance(
+                    currentUserId, childId, parentName, versionId, versionNum, nameShareAllowed, notes
+                )
+            },
+            onSuccess = onDone,
+        )
+    }
+
+    fun saveNewTermsVersion(text: String) {
+        val nextNum = (state.value.termsVersions.maxOfOrNull { it.versionNumber } ?: 0L) + 1L
+        runMutation(
+            successMsg = "Saved terms version $nextNum",
+            block = { repository.createNewTermsVersion(currentUserId, nextNum, text) },
+        )
+    }
+
+    fun saveRoutine(kind: String, name: String, steps: String, onSaved: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            repository.saveRoutine(currentUserId, kind, name, steps).onSuccess { id ->
+                emitNotice("Saved $name")
+                onSaved(id)
+            }.onFailure { emitNotice("Could not save routine.") }
+        }
+    }
+
+    fun saveTemplate(template: SessionTemplate, onSaved: () -> Unit = {}) {
+        runMutation(
+            successMsg = "Saved session template: ${template.name}",
+            block = { repository.saveTemplate(currentUserId, template) },
+            onSuccess = onSaved,
+        )
+    }
+
+    fun saveSession(
+        session: TrainingSession,
+        sourcePlanId: String = "",
+        sourcePlanDayIndex: Int = -1,
+        onSaved: (String) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.saveSession(currentUserId, session).onSuccess { id ->
+                if (sourcePlanId.isNotBlank() && sourcePlanDayIndex >= 0) {
+                    val plan = state.value.plans.firstOrNull { it.id == sourcePlanId }
+                    if (plan != null) {
+                        repository.markPlanDayCompleted(currentUserId, plan, sourcePlanDayIndex)
+                    }
+                }
+                _isBusy.value = false
+                emitNotice("Session saved")
+                onSaved(id)
+            }.onFailure { err ->
+                _isBusy.value = false
+                emitNotice("Could not save session: ${err.localizedMessage ?: "Try again"}")
+            }
+        }
+    }
+
+    fun savePlan(plan: TrainingPlan, onSaved: () -> Unit = {}) {
+        runMutation(
+            successMsg = "Plan saved",
+            block = { repository.savePlan(currentUserId, plan) },
+            onSuccess = onSaved,
+        )
+    }
+
+    fun saveResult(result: RaceResult, onSaved: () -> Unit = {}) {
+        runMutation(
+            successMsg = "Result saved",
+            block = { repository.saveResult(currentUserId, result) },
+            onSuccess = onSaved,
+        )
+    }
+
+    fun recordPayment(payment: Payment, onSaved: () -> Unit = {}) {
+        runMutation(
+            successMsg = if (payment.reversal) "Reversing entry saved" else "Payment saved",
+            block = { repository.recordPayment(currentUserId, payment) },
+            onSuccess = onSaved,
+        )
+    }
+
+    fun reversePayment(original: Payment) {
+        val reversal = Payment(
+            childIds = original.childIds,
+            parentName = original.parentName,
+            amountKes = -kotlin.math.abs(original.amountKes),
+            dateIso = CoachFormat.todayIso(),
+            method = original.method,
+            mpesaCode = original.mpesaCode,
+            note = "Reversal of entry from ${CoachFormat.formatDateIso(original.dateIso)}",
+            reversal = true,
+            reversesPaymentId = original.id,
+        )
+        recordPayment(reversal)
+    }
+
+    fun logMessage(type: String, recipients: String, namesShown: Boolean, channel: String, preview: String) {
+        viewModelScope.launch {
+            repository.logMessage(currentUserId, type, recipients, namesShown, channel, preview)
+        }
+    }
+
+    fun updateProfile(updates: Map<String, Any?>, successMsg: String = "Settings saved") {
+        runMutation(
+            successMsg = successMsg,
+            block = { repository.updateProfile(currentUserId, updates) },
+        )
+    }
+
+    fun clearTestData() {
+        runMutation(
+            successMsg = "Test data cleared",
+            block = { repository.clearTestData(currentUserId) },
+        )
+    }
+
+    fun reloadTestData() {
+        runMutation(
+            successMsg = "Test data reloaded",
+            block = { repository.reloadTestData(currentUserId) },
+        )
+    }
+
+    private data class CoreA(
+        val profile: CoachProfile?,
+        val schools: List<School>,
+        val locations: List<TrainingLocation>,
+        val squads: List<Squad>,
+        val children: List<Child>,
+    )
+
+    private data class CoreB(
+        val routines: List<Routine>,
+        val templates: List<SessionTemplate>,
+        val sessions: List<TrainingSession>,
+        val plans: List<TrainingPlan>,
+        val results: List<RaceResult>,
+    )
+
+    private data class CoreC(
+        val payments: List<Payment>,
+        val termsVersions: List<TermsVersion>,
+        val termsAcceptances: List<TermsAcceptance>,
+        val messageLogs: List<MessageLog>,
+    )
+
+    private companion object {
+        const val TAG = "CoachViewModel"
+    }
+}

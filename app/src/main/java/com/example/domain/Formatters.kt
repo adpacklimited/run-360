@@ -45,6 +45,8 @@ object CoachFormat {
         return prefix + numberFormat.format(kotlin.math.abs(amountKes))
     }
 
+    fun formatNumber(value: Long): String = numberFormat.format(value)
+
     fun formatDateIso(dateIso: String): String {
         if (dateIso.isBlank()) return ""
         return try {
@@ -132,6 +134,94 @@ object CoachFormat {
             }
         } catch (_: Exception) {
             0L
+        }
+    }
+
+    data class SmartTimeResult(
+        val ms: Long,
+        val display: String,
+        val unit: String, // "min_sec" or "sec"
+        val isAmbiguous: Boolean = false,
+        val asMinSecDisplay: String = "",
+        val asMinSecMs: Long = 0L,
+        val asSecDisplay: String = "",
+        val asSecMs: Long = 0L,
+    )
+
+    /**
+     * Parses coach-friendly entries:
+     * - `2:50` -> 2 min 50 s (`2:50`)
+     * - `2.50` on loops/long/km -> 2 min 50 s (`2:50`)
+     * - `9.8` on sprints -> 9.8 s (`9.8 s`)
+     * - Ambiguous `m.ss` (e.g. `1.45` with no clear preference) flags `isAmbiguous = true`
+     *   so the UI can offer a 2-tap choice between min:sec and seconds.
+     */
+    fun parseSmartTime(
+        raw: String,
+        preferMinSec: Boolean,
+        preferSeconds: Boolean,
+        forcedUnit: String = "",
+    ): SmartTimeResult {
+        val text = raw.trim().replace(',', '.')
+        if (text.isBlank()) return SmartTimeResult(0L, "", "")
+        return try {
+            if (text.contains(':')) {
+                val parts = text.split(':')
+                if (parts.size != 2) return SmartTimeResult(0L, text, "")
+                val mins = parts[0].trim().toLong()
+                val secs = parts[1].trim().toDouble()
+                val ms = ((mins * 60.0 + secs) * 1000.0).toLong()
+                val wholeSecs = secs.toLong()
+                val disp = if (kotlin.math.abs(secs - wholeSecs) < 0.001) {
+                    String.format(Locale.ENGLISH, "%d:%02d", mins, wholeSecs)
+                } else {
+                    String.format(Locale.ENGLISH, "%d:%05.2f", mins, secs)
+                }
+                return SmartTimeResult(ms, disp, "min_sec")
+            }
+
+            if (text.contains('.')) {
+                val parts = text.split('.')
+                val whole = parts[0].toLongOrNull() ?: return SmartTimeResult(0L, text, "")
+                val fracStr = parts.getOrNull(1).orEmpty()
+                val secCandidate = text.toDoubleOrNull() ?: return SmartTimeResult(0L, text, "")
+                val secMs = (secCandidate * 1000.0).toLong()
+                val secDisp = if (fracStr.length <= 1) {
+                    String.format(Locale.ENGLISH, "%.1f s", secCandidate)
+                } else {
+                    String.format(Locale.ENGLISH, "%.2f s", secCandidate)
+                }
+
+                val twoDigitSecs = fracStr.toIntOrNull()
+                val canBeMinSec = fracStr.length == 2 && twoDigitSecs != null && twoDigitSecs in 0..59 && whole >= 0L
+                val minSecMs = if (canBeMinSec) ((whole * 60L + twoDigitSecs!!) * 1000L) else 0L
+                val minSecDisp = if (canBeMinSec) String.format(Locale.ENGLISH, "%d:%02d", whole, twoDigitSecs!!) else ""
+
+                if (forcedUnit == "min_sec" && canBeMinSec) {
+                    return SmartTimeResult(minSecMs, minSecDisp, "min_sec", false, minSecDisp, minSecMs, secDisp, secMs)
+                }
+                if (forcedUnit == "sec") {
+                    return SmartTimeResult(secMs, secDisp, "sec", false, minSecDisp, minSecMs, secDisp, secMs)
+                }
+                if (preferMinSec && canBeMinSec) {
+                    return SmartTimeResult(minSecMs, minSecDisp, "min_sec", false, minSecDisp, minSecMs, secDisp, secMs)
+                }
+                if (preferSeconds) {
+                    return SmartTimeResult(secMs, secDisp, "sec", false, minSecDisp, minSecMs, secDisp, secMs)
+                }
+                if (canBeMinSec && whole in 1..20) {
+                    // Unclear unit (e.g. 2.45 on a custom block) — let coach choose!
+                    return SmartTimeResult(minSecMs, minSecDisp, "min_sec", true, minSecDisp, minSecMs, secDisp, secMs)
+                }
+                return SmartTimeResult(secMs, secDisp, "sec", false, minSecDisp, minSecMs, secDisp, secMs)
+            }
+
+            // Whole number only
+            val num = text.toDoubleOrNull() ?: return SmartTimeResult(0L, text, "")
+            val ms = (num * 1000.0).toLong()
+            SmartTimeResult(ms, "${num.toLong()} s", "sec")
+        } catch (_: Exception) {
+            SmartTimeResult(0L, text, "")
         }
     }
 

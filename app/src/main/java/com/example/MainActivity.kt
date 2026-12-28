@@ -304,7 +304,7 @@ private fun AuthenticatedCoachApp(
                             data = data,
                             prefill = prefill,
                             onBack = { pop() },
-                            onSaveLocation = { name, cb -> viewModel.saveLocation(name, "", cb) },
+                            onSaveLocation = { name, loopLen, cb -> viewModel.saveLocation(name, "", loopLen, cb) },
                             onSaveTemplate = { viewModel.saveTemplate(it) },
                             onSaveSession = { session, pId, pIdx, cb ->
                                 viewModel.saveSession(session, pId, pIdx, cb)
@@ -319,6 +319,9 @@ private fun AuthenticatedCoachApp(
                                 backStack.removeAt(backStack.lastIndex)
                                 push(CoachRoute.Messages)
                             },
+                            onAddCustomWarmupItem = { viewModel.addCustomWarmupItem(it) },
+                            onAddCustomActivityItem = { viewModel.addCustomActivityItem(it) },
+                            onAddCustomCooldownItem = { viewModel.addCustomCooldownItem(it) },
                         )
                     }
                     CoachRoute.Plans -> PlansScreen(
@@ -363,7 +366,14 @@ private fun AuthenticatedCoachApp(
                         onUpdateProfile = { viewModel.updateProfile(it) },
                         onSaveTermsVersion = { viewModel.saveNewTermsVersion(it) },
                         onSaveSchool = { viewModel.saveSchool(it) },
-                        onSaveLocation = { viewModel.saveLocation(it) },
+                        onSaveLocation = { name, loopLen -> viewModel.saveLocation(name, "", loopLen) },
+                        onUpdateLocation = { id, name, notes, loopLen -> viewModel.updateLocation(id, name, notes, loopLen) },
+                        onAddCustomWarmupItem = { viewModel.addCustomWarmupItem(it) },
+                        onRemoveCustomWarmupItem = { viewModel.removeCustomWarmupItem(it) },
+                        onAddCustomCooldownItem = { viewModel.addCustomCooldownItem(it) },
+                        onRemoveCustomCooldownItem = { viewModel.removeCustomCooldownItem(it) },
+                        onAddCustomActivityItem = { viewModel.addCustomActivityItem(it) },
+                        onRemoveCustomActivityItem = { viewModel.removeCustomActivityItem(it) },
                         onSaveRoutine = { kind, name, steps -> viewModel.saveRoutine(kind, name, steps) },
                         onSetupPin = { isSettingPin = true },
                         onDisablePin = { scope.launch { pinStore.disablePin() } },

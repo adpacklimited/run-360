@@ -3,7 +3,10 @@ package com.example.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,12 +23,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -186,6 +191,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showEmailHelp by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -305,6 +311,66 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     textAlign = TextAlign.Center,
                 )
             }
+            Spacer(modifier = Modifier.height(12.dp))
+            TextButton(
+                onClick = { showEmailHelp = true },
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("auth_other_email_help_button"),
+            ) {
+                Text(
+                    text = "Using Yahoo or another email?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CoachTeal,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
+    }
+
+    if (showEmailHelp) {
+        AlertDialog(
+            onDismissRequest = { showEmailHelp = false },
+            title = { Text("Sign in with any email") },
+            text = {
+                Text(
+                    "You do not need a @gmail.com address:\n\n" +
+                        "1. On a Samsung phone, your existing Play Store Google account works in one tap.\n\n" +
+                        "2. To use your Yahoo, Outlook, or any other email, tap \"Link my email\" below, then pick \"Use my current email address instead\" on the Google page. Return here and tap Sign in with Google.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showEmailHelp = false
+                        try {
+                            val intent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://accounts.google.com/signup"),
+                            )
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            Toast.makeText(
+                                context,
+                                "Open accounts.google.com/signup in your browser.",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    },
+                    modifier = Modifier.height(48.dp),
+                ) {
+                    Text("Link my email", color = CoachTeal, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showEmailHelp = false },
+                    modifier = Modifier.height(48.dp),
+                ) {
+                    Text("Got it", color = CoachTextMuted)
+                }
+            },
+        )
     }
 }

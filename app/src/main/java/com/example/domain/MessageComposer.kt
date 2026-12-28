@@ -45,18 +45,71 @@ object MessageComposer {
         childrenById: Map<String, Child>,
         showNames: Boolean,
         nextSessionText: String = "",
+        locationLoopMeters: Long? = null,
     ): String {
         val sb = StringBuilder()
         val place = locationName.ifBlank { "the track" }
         val dateLabel = CoachFormat.formatDateIso(session.dateIso)
-        sb.appendLine("Hi everyone, here's our session update ($dateLabel at $place).")
-        if (session.warmupText.isNotBlank()) {
+        sb.appendLine("Today's session — ${session.type} at $place ($dateLabel)")
+
+        // Warm-up (one per line when structured, else legacy text)
+        if (session.warmupItems.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("Warm-up:")
+            session.warmupItems.forEach { sb.appendLine("- ${SessionBuilder.formatRoutineItem(it)}") }
+        } else if (session.warmupText.isNotBlank()) {
+            sb.appendLine()
             sb.appendLine("Warm-up: ${session.warmupText}")
         }
-        sb.appendLine("Main set (${session.type}): ${session.mainSet}")
-        if (session.cooldownText.isNotBlank()) {
+
+        // Main set blocks (one per line when structured, else legacy mainSet)
+        if (session.blocks.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("Main set:")
+            session.blocks.forEach { sb.appendLine("- ${SessionBuilder.formatBlockLine(it)}") }
+        } else if (session.mainSet.isNotBlank()) {
+            sb.appendLine()
+            sb.appendLine("Main set: ${session.mainSet}")
+        }
+
+        // Activities & exercises
+        if (session.activityItems.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("Activities:")
+            session.activityItems.forEach { sb.appendLine("- ${SessionBuilder.formatRoutineItem(it)}") }
+        }
+
+        // Cool-down
+        if (session.cooldownItems.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("Cool-down:")
+            session.cooldownItems.forEach { sb.appendLine("- ${SessionBuilder.formatRoutineItem(it)}") }
+        } else if (session.cooldownText.isNotBlank()) {
+            sb.appendLine()
             sb.appendLine("Cool-down: ${session.cooldownText}")
         }
+
+        // Loop length, recovery summary & total distance
+        val effectiveLoop = session.loopLengthMeters?.takeIf { it > 0L } ?: locationLoopMeters?.takeIf { it > 0L }
+        val effectiveTotal = session.distanceOverrideMeters?.takeIf { it > 0L }
+            ?: session.distanceMeters?.takeIf { it > 0L }
+            ?: if (session.blocks.isNotEmpty() || session.warmupItems.isNotEmpty() || session.activityItems.isNotEmpty()) {
+                SessionBuilder.calculateTotalMeters(session.warmupItems, session.blocks, session.activityItems, effectiveLoop)
+                    .takeIf { it > 0L }
+            } else {
+                null
+            }
+        val recoveries = session.blocks.mapNotNull { it.recovery.trim().ifBlank { null } }.distinct()
+        val summaryParts = mutableListOf<String>()
+        if (effectiveLoop != null && effectiveLoop > 0L) summaryParts.add("1 loop = ${CoachFormat.formatNumber(effectiveLoop)} m")
+        if (recoveries.isNotEmpty()) summaryParts.add("Recovery: ${recoveries.joinToString(", ")}")
+        if (effectiveTotal != null && effectiveTotal > 0L) summaryParts.add("Total: ${SessionBuilder.formatDistance(effectiveTotal)}")
+        if (summaryParts.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine(summaryParts.joinToString(" · "))
+        }
+
+        sb.appendLine()
         if (session.groupNote.isNotBlank()) {
             sb.appendLine(session.groupNote)
         } else {
@@ -73,7 +126,7 @@ object MessageComposer {
                 val times = session.times.filter { it.childId == childId && it.timeDisplay.isNotBlank() }
                 val parts = mutableListOf<String>()
                 if (times.isNotEmpty()) {
-                    parts.add(times.joinToString(", ") { "${it.distance}: ${it.timeDisplay}" })
+                    parts.add(times.joinToString(", ") { "${it.effortLabel.ifBlank { it.distance }}: ${it.timeDisplay}" })
                 }
                 if (note.isNotBlank()) parts.add(note)
                 if (parts.isNotEmpty()) {
@@ -88,6 +141,7 @@ object MessageComposer {
         }
 
         if (nextSessionText.isNotBlank()) {
+            sb.appendLine()
             sb.appendLine("Next session: $nextSessionText")
         }
         return sb.toString().trim()

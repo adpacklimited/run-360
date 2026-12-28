@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,11 +44,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.RoutineItem
+import com.example.data.SessionBlock
 import com.example.data.SessionTemplate
 import com.example.data.TimedEffort
 import com.example.data.TrainingSession
 import com.example.domain.CoachFormat
-import com.example.domain.MessageComposer
+import com.example.domain.SessionBuilder
 import com.example.ui.theme.CoachAmberSoft
 import com.example.ui.theme.CoachBackground
 import com.example.ui.theme.CoachTeal
@@ -62,30 +63,43 @@ fun LogSessionScreen(
     data: CoachDataState,
     prefill: SessionPrefill?,
     onBack: () -> Unit,
-    onSaveLocation: (name: String, onSaved: (String) -> Unit) -> Unit,
+    onSaveLocation: (name: String, loopLengthMeters: Long?, onSaved: (String) -> Unit) -> Unit,
     onSaveTemplate: (SessionTemplate) -> Unit,
     onSaveSession: (session: TrainingSession, sourcePlanId: String, sourcePlanDayIndex: Int, onSaved: (String) -> Unit) -> Unit,
     onMakeParentMessage: (sessionId: String) -> Unit,
+    onAddCustomWarmupItem: (String) -> Unit,
+    onAddCustomActivityItem: (String) -> Unit,
+    onAddCustomCooldownItem: (String) -> Unit,
 ) {
+    val initialLocation = remember(data.activeLocations, prefill?.locationId) {
+        data.activeLocations.firstOrNull { it.id == prefill?.locationId } ?: data.activeLocations.firstOrNull()
+    }
     var dateIso by remember { mutableStateOf(prefill?.dateIso ?: CoachFormat.todayIso()) }
     var timeText by remember { mutableStateOf(prefill?.timeText ?: CoachFormat.nowTimeText()) }
-    var locationId by remember { mutableStateOf(prefill?.locationId?.ifBlank { null } ?: data.activeLocations.firstOrNull()?.id.orEmpty()) }
+    var locationId by remember { mutableStateOf(initialLocation?.id.orEmpty()) }
+    var loopLengthMetersText by remember { mutableStateOf(initialLocation?.loopLengthMeters?.toString().orEmpty()) }
+    var distanceOverrideText by remember { mutableStateOf("") }
+
     var selectedSquadIds by remember { mutableStateOf(prefill?.squadIds?.toSet() ?: emptySet()) }
     var selectedChildIds by remember { mutableStateOf(prefill?.childIds?.toSet() ?: emptySet()) }
     var schoolFilterId by remember { mutableStateOf<String?>(null) }
 
-    var selectedWarmupId by remember { mutableStateOf("") }
-    var warmupText by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf(SessionTemplate.TYPE_SPRINTS) }
-    var mainSet by remember { mutableStateOf("") }
-    var distanceMetersText by remember { mutableStateOf("") }
-    var durationMinutesText by remember { mutableStateOf("") }
-    var selectedCooldownId by remember { mutableStateOf("") }
-    var cooldownText by remember { mutableStateOf("") }
-    var groupNote by remember { mutableStateOf("") }
+    val warmupItems = remember { mutableStateListOf<RoutineItem>() }
+    val blocks = remember { mutableStateListOf<SessionBlock>() }
+    val activityItems = remember { mutableStateListOf<RoutineItem>() }
+    val cooldownItems = remember { mutableStateListOf<RoutineItem>() }
 
-    var timedDistance by remember { mutableStateOf("200m") }
-    val timeInputs = remember { mutableStateMapOf<String, String>() }
+    var selectedType by remember { mutableStateOf(SessionTemplate.TYPE_SPRINTS) }
+    var durationMinutesText by remember { mutableStateOf("") }
+    var groupNote by remember { mutableStateOf("") }
+    var appliedTemplateId by remember { mutableStateOf("") }
+    var legacyWarmupText by remember { mutableStateOf("") }
+    var legacyMainSetText by remember { mutableStateOf("") }
+    var legacyCooldownText by remember { mutableStateOf("") }
+
+    // Per-child timed efforts keyed by "childId|blockId"
+    val timeEntries = remember { mutableStateMapOf<String, String>() }
+    val forcedUnits = remember { mutableStateMapOf<String, String>() }
     val childNoteInputs = remember { mutableStateMapOf<String, String>() }
 
     var medicalNotePopup by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -93,18 +107,61 @@ fun LogSessionScreen(
     var showSaveTemplate by remember { mutableStateOf(false) }
     var savedSessionIdPrompt by remember { mutableStateOf<String?>(null) }
 
-    fun applyTemplate(template: SessionTemplate) {
-        selectedType = template.type
-        mainSet = template.mainSet
-        distanceMetersText = template.distanceMeters?.toString().orEmpty()
-        durationMinutesText = template.durationMinutes?.toString().orEmpty()
-        if (template.warmupId.isNotBlank()) {
-            selectedWarmupId = template.warmupId
-            warmupText = data.warmups.firstOrNull { it.id == template.warmupId }?.steps.orEmpty()
+    val effectiveLoopMeters = loopLengthMetersText.toLongOrNull()?.takeIf { it > 0L }
+    val calculatedMeters = SessionBuilder.calculateTotalMeters(
+        warmupItems = warmupItems,
+        blocks = blocks,
+        activityItems = activityItems,
+        loopLengthMeters = effectiveLoopMeters,
+    )
+    val timedBlocks = blocks.filter { it.timed }
+    val selectedChildrenList = remember(data.activeChildren, selectedChildIds) {
+        data.activeChildren.filter { it.id in selectedChildIds }
+    }
+
+    fun toggleRoutineItem(list: MutableList<RoutineItem>, name: String, defaultUnit: String) {
+        val idx = list.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+        if (idx >= 0) {
+            list.removeAt(idx)
+        } else {
+            list.add(RoutineItem(name = name, amount = "", unit = defaultUnit))
         }
-        if (template.cooldownId.isNotBlank()) {
-            selectedCooldownId = template.cooldownId
-            cooldownText = data.cooldowns.firstOrNull { it.id == template.cooldownId }?.steps.orEmpty()
+    }
+
+    fun updateRoutineItem(list: MutableList<RoutineItem>, updated: RoutineItem) {
+        val idx = list.indexOfFirst { it.name.equals(updated.name, ignoreCase = true) }
+        if (idx >= 0) list[idx] = updated
+    }
+
+    fun applyTemplate(template: SessionTemplate) {
+        appliedTemplateId = template.id
+        selectedType = template.type
+        durationMinutesText = template.durationMinutes?.toString().orEmpty()
+        if (template.loopLengthMeters != null && template.loopLengthMeters > 0L) {
+            loopLengthMetersText = template.loopLengthMeters.toString()
+        }
+        warmupItems.clear()
+        if (template.warmupItems.isNotEmpty()) {
+            warmupItems.addAll(template.warmupItems)
+            legacyWarmupText = ""
+        } else {
+            legacyWarmupText = data.warmups.firstOrNull { it.id == template.warmupId }?.steps.orEmpty()
+        }
+        blocks.clear()
+        if (template.blocks.isNotEmpty()) {
+            blocks.addAll(template.blocks.map { it.copy(id = SessionBuilder.newBlockId()) })
+            legacyMainSetText = ""
+        } else {
+            legacyMainSetText = template.mainSet
+        }
+        activityItems.clear()
+        activityItems.addAll(template.activityItems)
+        cooldownItems.clear()
+        if (template.cooldownItems.isNotEmpty()) {
+            cooldownItems.addAll(template.cooldownItems)
+            legacyCooldownText = ""
+        } else {
+            legacyCooldownText = data.cooldowns.firstOrNull { it.id == template.cooldownId }?.steps.orEmpty()
         }
         if (template.notes.isNotBlank() && groupNote.isBlank()) groupNote = template.notes
     }
@@ -133,29 +190,67 @@ fun LogSessionScreen(
                 BigPrimaryButton(
                     text = "Save session (${selectedChildIds.size} athletes)",
                     onClick = {
-                        val timedList = selectedChildIds.mapNotNull { cid ->
-                            val raw = timeInputs[cid].orEmpty().trim()
-                            if (raw.isBlank()) null else TimedEffort(
-                                childId = cid,
-                                distance = timedDistance.ifBlank { "Effort" },
-                                timeDisplay = raw,
-                                timeMs = CoachFormat.parseTimeToMs(raw),
-                            )
+                        val warmupSummary = if (warmupItems.isNotEmpty()) {
+                            warmupItems.joinToString(", ") { SessionBuilder.formatRoutineItem(it) }
+                        } else {
+                            legacyWarmupText
                         }
+                        val mainSetSummary = if (blocks.isNotEmpty()) {
+                            SessionBuilder.formatBlocksSummary(blocks)
+                        } else {
+                            legacyMainSetText.ifBlank { "$selectedType training" }
+                        }
+                        val cooldownSummary = if (cooldownItems.isNotEmpty()) {
+                            cooldownItems.joinToString(", ") { SessionBuilder.formatRoutineItem(it) }
+                        } else {
+                            legacyCooldownText
+                        }
+                        val timedList = mutableListOf<TimedEffort>()
+                        timedBlocks.forEach { block ->
+                            val colLabel = SessionBuilder.shortBlockColumnLabel(block)
+                            selectedChildIds.forEach { cid ->
+                                val key = "$cid|${block.id}"
+                                val raw = timeEntries[key].orEmpty().trim()
+                                if (raw.isNotBlank()) {
+                                    val parsed = CoachFormat.parseSmartTime(
+                                        raw = raw,
+                                        preferMinSec = SessionBuilder.isLongTimedEffort(block),
+                                        preferSeconds = SessionBuilder.isSprintEffort(block),
+                                        forcedUnit = forcedUnits[key].orEmpty(),
+                                    )
+                                    timedList.add(
+                                        TimedEffort(
+                                            childId = cid,
+                                            distance = colLabel,
+                                            timeDisplay = parsed.display.ifBlank { raw },
+                                            timeMs = parsed.ms,
+                                            blockId = block.id,
+                                            effortLabel = colLabel,
+                                            unit = parsed.unit,
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        val overrideMeters = distanceOverrideText.toLongOrNull()?.takeIf { it > 0L }
                         val session = TrainingSession(
                             dateIso = dateIso,
                             timeText = timeText,
                             locationId = locationId,
                             squadIds = selectedSquadIds.toList(),
                             childIds = selectedChildIds.toList(),
-                            warmupId = selectedWarmupId,
-                            warmupText = warmupText,
+                            warmupText = warmupSummary,
+                            warmupItems = warmupItems.toList(),
                             type = selectedType,
-                            mainSet = mainSet.ifBlank { "$selectedType training" },
-                            distanceMeters = distanceMetersText.toLongOrNull(),
+                            mainSet = mainSetSummary,
+                            blocks = blocks.toList(),
+                            activityItems = activityItems.toList(),
+                            loopLengthMeters = effectiveLoopMeters,
+                            distanceMeters = calculatedMeters.takeIf { it > 0L },
+                            distanceOverrideMeters = overrideMeters,
                             durationMinutes = durationMinutesText.toLongOrNull(),
-                            cooldownId = selectedCooldownId,
-                            cooldownText = cooldownText,
+                            cooldownText = cooldownSummary,
+                            cooldownItems = cooldownItems.toList(),
                             groupNote = groupNote,
                             childNotes = childNoteInputs.filter { it.key in selectedChildIds && it.value.isNotBlank() }.toMap(),
                             times = timedList,
@@ -179,7 +274,7 @@ fun LogSessionScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 1. Date, time & location
+            // 1. When & where
             SectionCard {
                 Text("1. When & where", style = MaterialTheme.typography.titleMedium)
                 DatePickerField(label = "Date", dateIso = dateIso, onDateSelected = { dateIso = it })
@@ -194,10 +289,14 @@ fun LogSessionScreen(
                 Text("Location", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     data.activeLocations.forEach { loc ->
+                        val loopSuffix = if (loc.loopLengthMeters != null && loc.loopLengthMeters > 0L) " (${loc.loopLengthMeters} m)" else ""
                         FilterChip(
                             selected = locationId == loc.id,
-                            onClick = { locationId = loc.id },
-                            label = { Text(loc.name) },
+                            onClick = {
+                                locationId = loc.id
+                                loopLengthMetersText = loc.loopLengthMeters?.toString().orEmpty()
+                            },
+                            label = { Text("${loc.name}$loopSuffix") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = CoachTealSoft,
                                 selectedLabelColor = CoachTeal,
@@ -219,7 +318,7 @@ fun LogSessionScreen(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         data.templates.forEach { tpl ->
                             FilterChip(
-                                selected = mainSet == tpl.mainSet && selectedType == tpl.type,
+                                selected = appliedTemplateId == tpl.id,
                                 onClick = { applyTemplate(tpl) },
                                 label = { Text(tpl.name) },
                                 colors = FilterChipDefaults.filterChipColors(
@@ -232,7 +331,7 @@ fun LogSessionScreen(
                 }
             }
 
-            // 3. Squad & attendance
+            // 3. Who came?
             SectionCard {
                 Text("3. Who came?", style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -290,7 +389,7 @@ fun LogSessionScreen(
                 }
             }
 
-            // 4. Warm-up
+            // 4. Warm-up (multi-tick with optional qty)
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TintedLineIconBadge(
@@ -304,29 +403,23 @@ fun LogSessionScreen(
                     )
                     Text("4. Warm-up", style = MaterialTheme.typography.titleMedium)
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    data.warmups.forEach { wu ->
-                        FilterChip(
-                            selected = selectedWarmupId == wu.id,
-                            onClick = {
-                                selectedWarmupId = wu.id
-                                warmupText = wu.steps
-                            },
-                            label = { Text(wu.name) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CoachTealSoft, selectedLabelColor = CoachTeal),
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = warmupText,
-                    onValueChange = { warmupText = it },
-                    label = { Text("Warm-up details") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                RoutineChecklistSection(
+                    availableItems = data.allWarmupItems,
+                    selectedItems = warmupItems,
+                    onToggleItem = { toggleRoutineItem(warmupItems, it, "min") },
+                    onUpdateItem = { updateRoutineItem(warmupItems, it) },
+                    onAddCustomItem = { name ->
+                        onAddCustomWarmupItem(name)
+                        if (warmupItems.none { it.name.equals(name, ignoreCase = true) }) {
+                            warmupItems.add(RoutineItem(name = name, unit = "min"))
+                        }
+                    },
+                    defaultUnit = "min",
+                    testTagPrefix = "warmup",
                 )
             }
 
-            // 5. Main set
+            // 5. Main set (mixable blocks + live distance calculator)
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TintedLineIconBadge(
@@ -356,6 +449,7 @@ fun LogSessionScreen(
                         cornerRadius = 18.dp,
                     )
                 }
+                Text("Session label", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     data.allSessionTypes.forEach { typeName ->
                         FilterChip(
@@ -374,87 +468,113 @@ fun LogSessionScreen(
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = mainSet,
-                    onValueChange = { mainSet = it },
-                    label = { Text("Work blocks (e.g. 6 × 200 m, 90 s rest)") },
-                    minLines = 2,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("session_main_set_input"),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (legacyMainSetText.isNotBlank() && blocks.isEmpty()) {
                     OutlinedTextField(
-                        value = distanceMetersText,
-                        onValueChange = { distanceMetersText = it.filter { c -> c.isDigit() } },
-                        label = { Text("Meters (opt)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = durationMinutesText,
-                        onValueChange = { durationMinutesText = it.filter { c -> c.isDigit() } },
-                        label = { Text("Minutes (opt)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-
-            // 6. Optional times grid
-            if (selectedChildIds.isNotEmpty()) {
-                SectionCard {
-                    Text("6. Times (optional)", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = timedDistance,
-                        onValueChange = { timedDistance = it },
-                        label = { Text("Distance / effort (e.g. 200m, 60m, 3km)") },
-                        singleLine = true,
+                        value = legacyMainSetText,
+                        onValueChange = { legacyMainSetText = it },
+                        label = { Text("Saved template note") },
                         modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
                     )
-                    data.activeChildren.filter { it.id in selectedChildIds }.forEach { child ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(child.firstName, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                            OutlinedTextField(
-                                value = timeInputs[child.id].orEmpty(),
-                                onValueChange = { timeInputs[child.id] = it },
-                                placeholder = { Text("mm:ss") },
-                                singleLine = true,
-                                modifier = Modifier.width(120.dp),
-                            )
+                }
+                MainSetBlocksSection(
+                    blocks = blocks,
+                    onAddBlock = { blocks.add(it) },
+                    onUpdateBlock = { updated ->
+                        val idx = blocks.indexOfFirst { it.id == updated.id }
+                        if (idx >= 0) blocks[idx] = updated
+                    },
+                    onMoveUp = { idx ->
+                        if (idx > 0) {
+                            val item = blocks.removeAt(idx)
+                            blocks.add(idx - 1, item)
                         }
-                    }
+                    },
+                    onMoveDown = { idx ->
+                        if (idx < blocks.lastIndex) {
+                            val item = blocks.removeAt(idx)
+                            blocks.add(idx + 1, item)
+                        }
+                    },
+                    onDuplicate = { idx ->
+                        val copy = blocks[idx].copy(id = SessionBuilder.newBlockId())
+                        blocks.add(idx + 1, copy)
+                    },
+                    onDelete = { idx -> blocks.removeAt(idx) },
+                )
+                DistanceSummaryBar(
+                    loopLengthMetersText = loopLengthMetersText,
+                    onLoopLengthChange = { loopLengthMetersText = it },
+                    calculatedMeters = calculatedMeters,
+                    overrideMetersText = distanceOverrideText,
+                    onOverrideMetersChange = { distanceOverrideText = it },
+                )
+                OutlinedTextField(
+                    value = durationMinutesText,
+                    onValueChange = { durationMinutesText = it.filter { c -> c.isDigit() } },
+                    label = { Text("Total duration minutes (optional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            // 6. Times per child (shown for Timed blocks when athletes are selected)
+            if (timedBlocks.isNotEmpty() && selectedChildrenList.isNotEmpty()) {
+                SectionCard {
+                    Text("6. Times per child", style = MaterialTheme.typography.titleMedium)
+                    TimedEffortsGridSection(
+                        timedBlocks = timedBlocks,
+                        selectedChildren = selectedChildrenList,
+                        timeEntries = timeEntries,
+                        forcedUnits = forcedUnits,
+                        onTimeChange = { childId, blockId, raw ->
+                            timeEntries["$childId|$blockId"] = raw
+                            forcedUnits.remove("$childId|$blockId")
+                        },
+                        onForcedUnitChange = { childId, blockId, unit ->
+                            forcedUnits["$childId|$blockId"] = unit
+                        },
+                    )
                 }
             }
 
-            // 7. Cool-down & notes
+            // 7. Activities & exercises (new section after main set)
             SectionCard {
-                Text("7. Cool-down & notes", style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    data.cooldowns.forEach { cd ->
-                        FilterChip(
-                            selected = selectedCooldownId == cd.id,
-                            onClick = {
-                                selectedCooldownId = cd.id
-                                cooldownText = cd.steps
-                            },
-                            label = { Text(cd.name) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CoachTealSoft, selectedLabelColor = CoachTeal),
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = cooldownText,
-                    onValueChange = { cooldownText = it },
-                    label = { Text("Cool-down details") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                Text("7. Activities & exercises", style = MaterialTheme.typography.titleMedium)
+                RoutineChecklistSection(
+                    availableItems = data.allActivityItems,
+                    selectedItems = activityItems,
+                    onToggleItem = { toggleRoutineItem(activityItems, it, "sets") },
+                    onUpdateItem = { updateRoutineItem(activityItems, it) },
+                    onAddCustomItem = { name ->
+                        onAddCustomActivityItem(name)
+                        if (activityItems.none { it.name.equals(name, ignoreCase = true) }) {
+                            activityItems.add(RoutineItem(name = name, unit = "sets"))
+                        }
+                    },
+                    defaultUnit = "sets",
+                    testTagPrefix = "activity",
+                )
+            }
+
+            // 8. Cool-down & notes
+            SectionCard {
+                Text("8. Cool-down & notes", style = MaterialTheme.typography.titleMedium)
+                RoutineChecklistSection(
+                    availableItems = data.allCooldownItems,
+                    selectedItems = cooldownItems,
+                    onToggleItem = { toggleRoutineItem(cooldownItems, it, "min") },
+                    onUpdateItem = { updateRoutineItem(cooldownItems, it) },
+                    onAddCustomItem = { name ->
+                        onAddCustomCooldownItem(name)
+                        if (cooldownItems.none { it.name.equals(name, ignoreCase = true) }) {
+                            cooldownItems.add(RoutineItem(name = name, unit = "min"))
+                        }
+                    },
+                    defaultUnit = "min",
+                    testTagPrefix = "cooldown",
                 )
                 OutlinedTextField(
                     value = groupNote,
@@ -464,9 +584,9 @@ fun LogSessionScreen(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (selectedChildIds.isNotEmpty()) {
+                if (selectedChildrenList.isNotEmpty()) {
                     Text("Per-child notes (optional)", style = MaterialTheme.typography.bodyMedium, color = CoachTextMuted)
-                    data.activeChildren.filter { it.id in selectedChildIds }.take(15).forEach { child ->
+                    selectedChildrenList.take(15).forEach { child ->
                         OutlinedTextField(
                             value = childNoteInputs[child.id].orEmpty(),
                             onValueChange = { childNoteInputs[child.id] = it },
@@ -502,15 +622,32 @@ fun LogSessionScreen(
 
     if (showAddLocation) {
         var newLoc by remember { mutableStateOf("") }
+        var newLoop by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddLocation = false },
             title = { Text("Add location") },
-            text = { OutlinedTextField(value = newLoc, onValueChange = { newLoc = it }, label = { Text("Location name") }, singleLine = true) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = newLoc, onValueChange = { newLoc = it }, label = { Text("Location name") }, singleLine = true)
+                    OutlinedTextField(
+                        value = newLoop,
+                        onValueChange = { newLoop = it.filter { c -> c.isDigit() } },
+                        label = { Text("Loop length in metres (optional)") },
+                        placeholder = { Text("e.g. 380") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
                         if (newLoc.isNotBlank()) {
-                            onSaveLocation(newLoc) { id -> locationId = id }
+                            val loopVal = newLoop.toLongOrNull()?.takeIf { it > 0L }
+                            onSaveLocation(newLoc, loopVal) { id ->
+                                locationId = id
+                                loopLengthMetersText = loopVal?.toString().orEmpty()
+                            }
                             showAddLocation = false
                         }
                     },
@@ -534,7 +671,7 @@ fun LogSessionScreen(
                 OutlinedTextField(
                     value = tplName,
                     onValueChange = { tplName = it },
-                    label = { Text("Template name (e.g. Hill sprints)") },
+                    label = { Text("Template name (e.g. Tuesday mixed loops)") },
                     singleLine = true,
                 )
             },
@@ -546,10 +683,13 @@ fun LogSessionScreen(
                                 SessionTemplate(
                                     name = tplName,
                                     type = selectedType,
-                                    warmupId = selectedWarmupId,
-                                    mainSet = mainSet.ifBlank { "$selectedType training" },
-                                    cooldownId = selectedCooldownId,
-                                    distanceMeters = distanceMetersText.toLongOrNull(),
+                                    warmupItems = warmupItems.toList(),
+                                    mainSet = if (blocks.isNotEmpty()) SessionBuilder.formatBlocksSummary(blocks) else legacyMainSetText.ifBlank { "$selectedType training" },
+                                    blocks = blocks.toList(),
+                                    activityItems = activityItems.toList(),
+                                    cooldownItems = cooldownItems.toList(),
+                                    loopLengthMeters = effectiveLoopMeters,
+                                    distanceMeters = calculatedMeters.takeIf { it > 0L },
                                     durationMinutes = durationMinutesText.toLongOrNull(),
                                     notes = groupNote,
                                 )

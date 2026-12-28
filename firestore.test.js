@@ -307,3 +307,114 @@ test("Profile settings accept KES 1,500 per session default and reject invalid f
     })
   );
 });
+
+test("Structured session builder, location loop length, custom lists, and legacy sessions work securely", async () => {
+  const coachDb = testEnv.authenticatedContext(COACH_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  // Location with loopLengthMeters
+  await assertSucceeds(
+    coachDb.collection("users").doc(COACH_UID).collection("locations").doc("loc_school").set({
+      userId: COACH_UID,
+      name: "School field",
+      notes: "Grass loop",
+      loopLengthMeters: 380,
+      active: true,
+      sampleData: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    coachDb.collection("users").doc(COACH_UID).collection("locations").doc("loc_bad").set({
+      userId: COACH_UID,
+      name: "Bad loop",
+      loopLengthMeters: -10,
+      active: true,
+      sampleData: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Profile with custom warm-up/cool-down/activity lists
+  await assertSucceeds(
+    coachDb.collection("users").doc(COACH_UID).collection("profile").doc("settings").set({
+      userId: COACH_UID,
+      coachName: "RUN 360",
+      feeModel: "PER_SESSION",
+      defaultFeeKes: 1500,
+      siblingDiscountType: "PERCENT",
+      siblingDiscountValue: 10,
+      customSessionTypes: [],
+      customWarmupItems: ["Band walks"],
+      customCooldownItems: ["Foam rolling"],
+      customActivityItems: ["Mini hurdles"],
+      testDataSeeded: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Full structured session
+  await assertSucceeds(
+    coachDb.collection("users").doc(COACH_UID).collection("sessions").doc("ses_new").set({
+      userId: COACH_UID,
+      dateIso: "2026-12-28",
+      timeText: "16:00",
+      locationId: "loc_school",
+      type: "Sprints",
+      warmupItems: [{ name: "Mobility drills", amount: "10", unit: "min" }],
+      blocks: [
+        { id: "blk_1", category: "Long", label: "2 loops", reps: 1, value: "2", unit: "loops", recovery: "Full", timed: true, note: "" },
+        { id: "blk_2", category: "Sprints", label: "120 m", reps: 2, value: "120", unit: "m", recovery: "Full", timed: true, note: "" },
+      ],
+      activityItems: [{ name: "Relay races", amount: "2", unit: "sets" }],
+      cooldownItems: [{ name: "Static stretches", amount: "5", unit: "min" }],
+      loopLengthMeters: 380,
+      distanceMeters: 4140,
+      distanceOverrideMeters: 4200,
+      mainSet: "2 loops timed; 2 x 120 m timed",
+      times: [{ childId: "c1", blockId: "blk_1", effortLabel: "2 loops", distance: "2 loops", timeDisplay: "2:50", timeMs: 170000, unit: "min_sec" }],
+      sampleData: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Legacy session (no new fields) continues to work
+  await assertSucceeds(
+    coachDb.collection("users").doc(COACH_UID).collection("sessions").doc("ses_legacy").set({
+      userId: COACH_UID,
+      dateIso: "2026-12-20",
+      type: "Short distance",
+      mainSet: "6 x 200 m",
+      sampleData: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Other coach still cannot read structured session
+  await assertFails(otherDb.collection("users").doc(COACH_UID).collection("sessions").doc("ses_new").get());
+
+  // Session template with full structured lists
+  await assertSucceeds(
+    coachDb.collection("users").doc(COACH_UID).collection("sessionTemplates").doc("tpl_mixed").set({
+      userId: COACH_UID,
+      name: "Mixed loop & sprints",
+      type: "Sprints",
+      warmupItems: [{ name: "Mobility drills", amount: "10", unit: "min" }],
+      blocks: [{ id: "b1", category: "Sprints", label: "60 m", reps: 2, value: "60", unit: "m", recovery: "Full", timed: false, note: "" }],
+      activityItems: [{ name: "Core", amount: "5", unit: "min" }],
+      cooldownItems: [{ name: "Walk", amount: "5", unit: "min" }],
+      loopLengthMeters: 380,
+      mainSet: "2 x 60 m",
+      sampleData: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+

@@ -20,6 +20,9 @@ data class CoachProfile(
     val termEndDate: String = "2026-12-04",
     val activeTermsVersionId: String = "",
     val customSessionTypes: List<String> = emptyList(),
+    val customWarmupItems: List<String> = emptyList(),
+    val customCooldownItems: List<String> = emptyList(),
+    val customActivityItems: List<String> = emptyList(),
     val testDataSeeded: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -54,6 +57,7 @@ data class TrainingLocation(
     val userId: String = "",
     val name: String = "",
     val notes: String = "",
+    val loopLengthMeters: Long? = null,
     val active: Boolean = true,
     val sampleData: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -144,14 +148,59 @@ data class Routine(
 
 @Keep
 @IgnoreExtraProperties
+data class RoutineItem(
+    val name: String = "",
+    val amount: String = "",
+    val unit: String = "",
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SessionBlock(
+    val id: String = "",
+    val category: String = CATEGORY_SPRINTS,
+    val label: String = "",
+    val reps: Long = 1L,
+    val value: String = "",
+    val unit: String = UNIT_METERS,
+    val recovery: String = RECOVERY_FULL,
+    val timed: Boolean = false,
+    val note: String = "",
+) {
+    companion object {
+        const val CATEGORY_SPRINTS = "Sprints"
+        const val CATEGORY_SHORT = "Short"
+        const val CATEGORY_LONG = "Long"
+        const val CATEGORY_BIKE = "Bike"
+        const val CATEGORY_CUSTOM = "Custom"
+
+        const val UNIT_METERS = "m"
+        const val UNIT_KM = "km"
+        const val UNIT_LOOPS = "loops"
+        const val UNIT_MINUTES = "min"
+        const val UNIT_LAPS = "laps"
+        const val UNIT_REPS = "reps"
+
+        const val RECOVERY_FULL = "Full"
+        val RECOVERY_OPTIONS = listOf("Full", "30 s", "60 s", "90 s", "2 min", "Custom")
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class SessionTemplate(
     @DocumentId val id: String = "",
     val userId: String = "",
     val name: String = "",
     val type: String = TYPE_SPRINTS,
     val warmupId: String = "",
+    val warmupItems: List<RoutineItem> = emptyList(),
     val mainSet: String = "",
+    val blocks: List<SessionBlock> = emptyList(),
+    val activityItems: List<RoutineItem> = emptyList(),
     val cooldownId: String = "",
+    val cooldownItems: List<RoutineItem> = emptyList(),
+    val loopLengthMeters: Long? = null,
     val distanceMeters: Long? = null,
     val durationMinutes: Long? = null,
     val notes: String = "",
@@ -183,6 +232,9 @@ data class TimedEffort(
     val distance: String = "",
     val timeDisplay: String = "",
     val timeMs: Long = 0L,
+    val blockId: String = "",
+    val effortLabel: String = "",
+    val unit: String = "",
 )
 
 @Keep
@@ -197,12 +249,18 @@ data class TrainingSession(
     val childIds: List<String> = emptyList(),
     val warmupId: String = "",
     val warmupText: String = "",
+    val warmupItems: List<RoutineItem> = emptyList(),
     val type: String = SessionTemplate.TYPE_SPRINTS,
     val mainSet: String = "",
+    val blocks: List<SessionBlock> = emptyList(),
+    val activityItems: List<RoutineItem> = emptyList(),
+    val loopLengthMeters: Long? = null,
     val distanceMeters: Long? = null,
+    val distanceOverrideMeters: Long? = null,
     val durationMinutes: Long? = null,
     val cooldownId: String = "",
     val cooldownText: String = "",
+    val cooldownItems: List<RoutineItem> = emptyList(),
     val groupNote: String = "",
     val childNotes: Map<String, String> = emptyMap(),
     val times: List<TimedEffort> = emptyList(),

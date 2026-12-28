@@ -65,6 +65,9 @@ service cloud.firestore {
              isOptString(data, 'termEndDate', 20) &&
              isOptString(data, 'activeTermsVersionId', 128) &&
              isOptStringList(data, 'customSessionTypes', 20) &&
+             isOptStringList(data, 'customWarmupItems', 60) &&
+             isOptStringList(data, 'customCooldownItems', 60) &&
+             isOptStringList(data, 'customActivityItems', 60) &&
              data.testDataSeeded is bool;
     }
 
@@ -79,6 +82,7 @@ service cloud.firestore {
       return data.userId == userId &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
              isOptString(data, 'notes', 300) &&
+             isOptInt(data, 'loopLengthMeters', 0, 50000) &&
              data.active is bool &&
              data.sampleData is bool;
     }
@@ -127,8 +131,13 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
              data.type is string && data.type.size() >= 1 && data.type.size() <= 60 &&
              isOptString(data, 'warmupId', 128) &&
+             (!( 'warmupItems' in data ) || (data.warmupItems is list && data.warmupItems.size() <= 50)) &&
              data.mainSet is string && data.mainSet.size() <= 800 &&
+             (!( 'blocks' in data ) || (data.blocks is list && data.blocks.size() <= 50)) &&
+             (!( 'activityItems' in data ) || (data.activityItems is list && data.activityItems.size() <= 50)) &&
              isOptString(data, 'cooldownId', 128) &&
+             (!( 'cooldownItems' in data ) || (data.cooldownItems is list && data.cooldownItems.size() <= 50)) &&
+             isOptInt(data, 'loopLengthMeters', 0, 50000) &&
              isOptInt(data, 'distanceMeters', 0, 200000) &&
              isOptInt(data, 'durationMinutes', 0, 600) &&
              isOptString(data, 'notes', 500) &&
@@ -144,15 +153,21 @@ service cloud.firestore {
              isOptStringList(data, 'childIds', 200) &&
              isOptString(data, 'warmupId', 128) &&
              isOptString(data, 'warmupText', 1000) &&
+             (!( 'warmupItems' in data ) || (data.warmupItems is list && data.warmupItems.size() <= 50)) &&
              data.type is string && data.type.size() >= 1 && data.type.size() <= 60 &&
-             data.mainSet is string && data.mainSet.size() <= 800 &&
+             data.mainSet is string && data.mainSet.size() <= 1500 &&
+             (!( 'blocks' in data ) || (data.blocks is list && data.blocks.size() <= 50)) &&
+             (!( 'activityItems' in data ) || (data.activityItems is list && data.activityItems.size() <= 50)) &&
+             isOptInt(data, 'loopLengthMeters', 0, 50000) &&
              isOptInt(data, 'distanceMeters', 0, 200000) &&
+             isOptInt(data, 'distanceOverrideMeters', 0, 200000) &&
              isOptInt(data, 'durationMinutes', 0, 600) &&
              isOptString(data, 'cooldownId', 128) &&
              isOptString(data, 'cooldownText', 1000) &&
+             (!( 'cooldownItems' in data ) || (data.cooldownItems is list && data.cooldownItems.size() <= 50)) &&
              isOptString(data, 'groupNote', 1000) &&
              (!( 'childNotes' in data ) || (data.childNotes is map && data.childNotes.size() <= 200)) &&
-             (!( 'times' in data ) || (data.times is list && data.times.size() <= 200)) &&
+             (!( 'times' in data ) || (data.times is list && data.times.size() <= 400)) &&
              data.sampleData is bool;
     }
 
@@ -230,13 +245,13 @@ service cloud.firestore {
         allow create: if isOwner(userId) && isValidId(profileId) &&
                          isValidProfile(incoming(), userId) &&
                          incoming().keys().hasAll(['userId', 'coachName', 'feeModel', 'defaultFeeKes', 'siblingDiscountType', 'siblingDiscountValue', 'testDataSeeded', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'coachName', 'feeModel', 'defaultFeeKes', 'siblingDiscountType', 'siblingDiscountValue', 'termStartDate', 'termEndDate', 'activeTermsVersionId', 'customSessionTypes', 'testDataSeeded', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'coachName', 'feeModel', 'defaultFeeKes', 'siblingDiscountType', 'siblingDiscountValue', 'termStartDate', 'termEndDate', 'activeTermsVersionId', 'customSessionTypes', 'customWarmupItems', 'customCooldownItems', 'customActivityItems', 'testDataSeeded', 'createdAt', 'updatedAt']) &&
                          hasValidTimestampsOnCreate(incoming());
         allow update: if isOwner(userId) && isValidId(profileId) &&
                          isValidProfile(incoming(), userId) &&
                          incoming().userId == existing().userId &&
                          hasValidTimestampsOnUpdate(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['coachName', 'feeModel', 'defaultFeeKes', 'siblingDiscountType', 'siblingDiscountValue', 'termStartDate', 'termEndDate', 'activeTermsVersionId', 'customSessionTypes', 'testDataSeeded', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['coachName', 'feeModel', 'defaultFeeKes', 'siblingDiscountType', 'siblingDiscountValue', 'termStartDate', 'termEndDate', 'activeTermsVersionId', 'customSessionTypes', 'customWarmupItems', 'customCooldownItems', 'customActivityItems', 'testDataSeeded', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(profileId);
       }
 
@@ -262,13 +277,13 @@ service cloud.firestore {
         allow create: if isOwner(userId) && isValidId(locationId) &&
                          isValidLocation(incoming(), userId) &&
                          incoming().keys().hasAll(['userId', 'name', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'name', 'notes', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'notes', 'loopLengthMeters', 'active', 'sampleData', 'createdAt', 'updatedAt']) &&
                          hasValidTimestampsOnCreate(incoming());
         allow update: if isOwner(userId) && isValidId(locationId) &&
                          isValidLocation(incoming(), userId) &&
                          incoming().userId == existing().userId &&
                          hasValidTimestampsOnUpdate(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'active', 'sampleData', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'loopLengthMeters', 'active', 'sampleData', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(locationId) && existing().sampleData == true;
       }
 
@@ -327,13 +342,13 @@ service cloud.firestore {
         allow create: if isOwner(userId) && isValidId(templateId) &&
                          isValidSessionTemplate(incoming(), userId) &&
                          incoming().keys().hasAll(['userId', 'name', 'type', 'mainSet', 'sampleData', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'name', 'type', 'warmupId', 'mainSet', 'cooldownId', 'distanceMeters', 'durationMinutes', 'notes', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'type', 'warmupId', 'warmupItems', 'mainSet', 'blocks', 'activityItems', 'cooldownId', 'cooldownItems', 'loopLengthMeters', 'distanceMeters', 'durationMinutes', 'notes', 'sampleData', 'createdAt', 'updatedAt']) &&
                          hasValidTimestampsOnCreate(incoming());
         allow update: if isOwner(userId) && isValidId(templateId) &&
                          isValidSessionTemplate(incoming(), userId) &&
                          incoming().userId == existing().userId &&
                          hasValidTimestampsOnUpdate(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'warmupId', 'mainSet', 'cooldownId', 'distanceMeters', 'durationMinutes', 'notes', 'sampleData', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'warmupId', 'warmupItems', 'mainSet', 'blocks', 'activityItems', 'cooldownId', 'cooldownItems', 'loopLengthMeters', 'distanceMeters', 'durationMinutes', 'notes', 'sampleData', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(templateId);
       }
 
@@ -343,13 +358,13 @@ service cloud.firestore {
         allow create: if isOwner(userId) && isValidId(sessionId) &&
                          isValidSession(incoming(), userId) &&
                          incoming().keys().hasAll(['userId', 'dateIso', 'type', 'mainSet', 'sampleData', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'dateIso', 'timeText', 'locationId', 'squadIds', 'childIds', 'warmupId', 'warmupText', 'type', 'mainSet', 'distanceMeters', 'durationMinutes', 'cooldownId', 'cooldownText', 'groupNote', 'childNotes', 'times', 'sampleData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'dateIso', 'timeText', 'locationId', 'squadIds', 'childIds', 'warmupId', 'warmupText', 'warmupItems', 'type', 'mainSet', 'blocks', 'activityItems', 'loopLengthMeters', 'distanceMeters', 'distanceOverrideMeters', 'durationMinutes', 'cooldownId', 'cooldownText', 'cooldownItems', 'groupNote', 'childNotes', 'times', 'sampleData', 'createdAt', 'updatedAt']) &&
                          hasValidTimestampsOnCreate(incoming());
         allow update: if isOwner(userId) && isValidId(sessionId) &&
                          isValidSession(incoming(), userId) &&
                          incoming().userId == existing().userId &&
                          hasValidTimestampsOnUpdate(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['dateIso', 'timeText', 'locationId', 'squadIds', 'childIds', 'warmupId', 'warmupText', 'type', 'mainSet', 'distanceMeters', 'durationMinutes', 'cooldownId', 'cooldownText', 'groupNote', 'childNotes', 'times', 'sampleData', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['dateIso', 'timeText', 'locationId', 'squadIds', 'childIds', 'warmupId', 'warmupText', 'warmupItems', 'type', 'mainSet', 'blocks', 'activityItems', 'loopLengthMeters', 'distanceMeters', 'distanceOverrideMeters', 'durationMinutes', 'cooldownId', 'cooldownText', 'cooldownItems', 'groupNote', 'childNotes', 'times', 'sampleData', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(sessionId) && existing().sampleData == true;
       }
 

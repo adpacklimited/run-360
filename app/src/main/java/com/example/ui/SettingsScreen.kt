@@ -14,9 +14,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -38,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.CoachProfile
 import com.example.data.PinState
 import com.example.data.Routine
+import com.example.data.TrainingLocation
 import com.example.domain.CoachIntents
 import com.example.domain.CsvExport
 import com.example.ui.theme.CoachAlertRed
@@ -56,7 +62,14 @@ fun SettingsScreen(
     onUpdateProfile: (Map<String, Any?>) -> Unit,
     onSaveTermsVersion: (String) -> Unit,
     onSaveSchool: (String) -> Unit,
-    onSaveLocation: (String) -> Unit,
+    onSaveLocation: (name: String, loopLengthMeters: Long?) -> Unit,
+    onUpdateLocation: (locationId: String, name: String, notes: String, loopLengthMeters: Long?) -> Unit,
+    onAddCustomWarmupItem: (String) -> Unit,
+    onRemoveCustomWarmupItem: (String) -> Unit,
+    onAddCustomCooldownItem: (String) -> Unit,
+    onRemoveCustomCooldownItem: (String) -> Unit,
+    onAddCustomActivityItem: (String) -> Unit,
+    onRemoveCustomActivityItem: (String) -> Unit,
     onSaveRoutine: (kind: String, name: String, steps: String) -> Unit,
     onSetupPin: () -> Unit,
     onDisablePin: () -> Unit,
@@ -75,7 +88,12 @@ fun SettingsScreen(
     var termsText by remember(data.currentTermsVersion?.text) { mutableStateOf(data.currentTermsVersion?.text.orEmpty()) }
     var newSchool by remember { mutableStateOf("") }
     var newLocation by remember { mutableStateOf("") }
+    var newLocationLoop by remember { mutableStateOf("") }
+    var editingLocation by remember { mutableStateOf<TrainingLocation?>(null) }
     var newType by remember { mutableStateOf("") }
+    var newWarmupItem by remember { mutableStateOf("") }
+    var newCooldownItem by remember { mutableStateOf("") }
+    var newActivityItem by remember { mutableStateOf("") }
     var newRoutineName by remember { mutableStateOf("") }
     var newRoutineSteps by remember { mutableStateOf("") }
     var newRoutineKind by remember { mutableStateOf(Routine.KIND_WARMUP) }
@@ -181,12 +199,115 @@ fun SettingsScreen(
             }
 
             SectionCard {
-                Text("Locations (${data.activeLocations.size})", style = MaterialTheme.typography.titleMedium)
-                Text(data.activeLocations.joinToString(" · ") { it.name }, style = MaterialTheme.typography.bodyMedium, color = CoachTextMuted)
+                Text("Locations & loop lengths (${data.activeLocations.size})", style = MaterialTheme.typography.titleMedium)
+                data.activeLocations.forEach { loc ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(loc.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                            val loopLabel = if (loc.loopLengthMeters != null && loc.loopLengthMeters > 0L) {
+                                "1 loop = ${loc.loopLengthMeters} m"
+                            } else {
+                                "No loop length set"
+                            }
+                            Text(loopLabel, style = MaterialTheme.typography.bodySmall, color = CoachTextMuted)
+                        }
+                        IconButton(onClick = { editingLocation = loc }) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Edit ${loc.name}", tint = CoachTeal)
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(value = newLocation, onValueChange = { newLocation = it }, label = { Text("Add location") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = newLocationLoop,
+                        onValueChange = { newLocationLoop = it.filter { c -> c.isDigit() } },
+                        label = { Text("Loop (m)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(0.6f),
+                    )
                     TextButton(onClick = {
-                        if (newLocation.isNotBlank()) { onSaveLocation(newLocation); newLocation = "" }
+                        if (newLocation.isNotBlank()) {
+                            onSaveLocation(newLocation, newLocationLoop.toLongOrNull()?.takeIf { it > 0L })
+                            newLocation = ""
+                            newLocationLoop = ""
+                        }
+                    }, modifier = Modifier.height(48.dp)) { Text("Add", color = CoachTeal, fontWeight = FontWeight.Bold) }
+                }
+            }
+
+            SectionCard {
+                Text("My warm-up list", style = MaterialTheme.typography.titleMedium)
+                if (data.profile.customWarmupItems.isEmpty()) {
+                    Text("No custom items added yet — defaults are always shown.", style = MaterialTheme.typography.bodyMedium, color = CoachTextMuted)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        data.profile.customWarmupItems.forEach { item ->
+                            FilterChip(
+                                selected = true,
+                                onClick = { onRemoveCustomWarmupItem(item) },
+                                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Remove $item") },
+                                label = { Text(item) },
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = newWarmupItem, onValueChange = { newWarmupItem = it }, label = { Text("Add warm-up item") }, singleLine = true, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        if (newWarmupItem.isNotBlank()) { onAddCustomWarmupItem(newWarmupItem); newWarmupItem = "" }
+                    }, modifier = Modifier.height(48.dp)) { Text("Add", color = CoachTeal, fontWeight = FontWeight.Bold) }
+                }
+            }
+
+            SectionCard {
+                Text("My activities & exercises", style = MaterialTheme.typography.titleMedium)
+                if (data.profile.customActivityItems.isEmpty()) {
+                    Text("No custom items added yet — defaults are always shown.", style = MaterialTheme.typography.bodyMedium, color = CoachTextMuted)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        data.profile.customActivityItems.forEach { item ->
+                            FilterChip(
+                                selected = true,
+                                onClick = { onRemoveCustomActivityItem(item) },
+                                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Remove $item") },
+                                label = { Text(item) },
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = newActivityItem, onValueChange = { newActivityItem = it }, label = { Text("Add activity") }, singleLine = true, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        if (newActivityItem.isNotBlank()) { onAddCustomActivityItem(newActivityItem); newActivityItem = "" }
+                    }, modifier = Modifier.height(48.dp)) { Text("Add", color = CoachTeal, fontWeight = FontWeight.Bold) }
+                }
+            }
+
+            SectionCard {
+                Text("My cool-down list", style = MaterialTheme.typography.titleMedium)
+                if (data.profile.customCooldownItems.isEmpty()) {
+                    Text("No custom items added yet — defaults are always shown.", style = MaterialTheme.typography.bodyMedium, color = CoachTextMuted)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        data.profile.customCooldownItems.forEach { item ->
+                            FilterChip(
+                                selected = true,
+                                onClick = { onRemoveCustomCooldownItem(item) },
+                                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Remove $item") },
+                                label = { Text(item) },
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = newCooldownItem, onValueChange = { newCooldownItem = it }, label = { Text("Add cool-down item") }, singleLine = true, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        if (newCooldownItem.isNotBlank()) { onAddCustomCooldownItem(newCooldownItem); newCooldownItem = "" }
                     }, modifier = Modifier.height(48.dp)) { Text("Add", color = CoachTeal, fontWeight = FontWeight.Bold) }
                 }
             }
@@ -318,6 +439,46 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearTest = false }, modifier = Modifier.height(48.dp)) {
+                    Text("Cancel", color = CoachTextMuted)
+                }
+            },
+        )
+    }
+
+    editingLocation?.let { loc ->
+        var editName by remember(loc.id) { mutableStateOf(loc.name) }
+        var editNotes by remember(loc.id) { mutableStateOf(loc.notes) }
+        var editLoop by remember(loc.id) { mutableStateOf(loc.loopLengthMeters?.toString().orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { editingLocation = null },
+            title = { Text("Edit location") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text("Name") }, singleLine = true)
+                    OutlinedTextField(
+                        value = editLoop,
+                        onValueChange = { editLoop = it.filter { c -> c.isDigit() } },
+                        label = { Text("Loop length (metres, optional)") },
+                        placeholder = { Text("e.g. 380") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                    )
+                    OutlinedTextField(value = editNotes, onValueChange = { editNotes = it }, label = { Text("Notes (optional)") })
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (editName.isNotBlank()) {
+                            onUpdateLocation(loc.id, editName, editNotes, editLoop.toLongOrNull()?.takeIf { it > 0L })
+                            editingLocation = null
+                        }
+                    },
+                    modifier = Modifier.height(48.dp),
+                ) { Text("Save", color = CoachTeal, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingLocation = null }, modifier = Modifier.height(48.dp)) {
                     Text("Cancel", color = CoachTextMuted)
                 }
             },

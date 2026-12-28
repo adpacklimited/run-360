@@ -79,14 +79,43 @@ object CsvExport {
         }
         sb.appendLine()
         sb.appendLine("--- SESSIONS ---")
-        sb.appendLine("Date,Location,Type,MainSet,AttendedCount,GroupNote")
+        sb.appendLine("Date,Location,LoopLengthMeters,Type,WarmUp,MainSet,Activities,CoolDown,TotalDistanceMeters,Recovery,TimesCount,AttendedCount,GroupNote")
         sessions.forEach { s ->
+            val loc = locations.firstOrNull { it.id == s.locationId }
+            val loopLen = s.loopLengthMeters?.takeIf { it > 0L } ?: loc?.loopLengthMeters?.takeIf { it > 0L }
+            val warmupStr = if (s.warmupItems.isNotEmpty()) {
+                s.warmupItems.joinToString("; ") { SessionBuilder.formatRoutineItem(it) }
+            } else {
+                s.warmupText
+            }
+            val mainSetStr = if (s.blocks.isNotEmpty()) {
+                SessionBuilder.formatBlocksSummary(s.blocks)
+            } else {
+                s.mainSet
+            }
+            val activitiesStr = s.activityItems.joinToString("; ") { SessionBuilder.formatRoutineItem(it) }
+            val cooldownStr = if (s.cooldownItems.isNotEmpty()) {
+                s.cooldownItems.joinToString("; ") { SessionBuilder.formatRoutineItem(it) }
+            } else {
+                s.cooldownText
+            }
+            val totalDist = s.distanceOverrideMeters?.takeIf { it > 0L }
+                ?: s.distanceMeters?.takeIf { it > 0L }
+                ?: SessionBuilder.calculateTotalMeters(s.warmupItems, s.blocks, s.activityItems, loopLen).takeIf { it > 0L }
+            val recoveryStr = s.blocks.mapNotNull { it.recovery.trim().ifBlank { null } }.distinct().joinToString("; ")
             sb.appendLine(
                 listOf(
                     esc(s.dateIso),
                     esc(locMap[s.locationId].orEmpty()),
+                    loopLen?.toString().orEmpty(),
                     esc(s.type),
-                    esc(s.mainSet),
+                    esc(warmupStr),
+                    esc(mainSetStr),
+                    esc(activitiesStr),
+                    esc(cooldownStr),
+                    totalDist?.toString().orEmpty(),
+                    esc(recoveryStr),
+                    s.times.size.toString(),
                     s.childIds.size.toString(),
                     esc(s.groupNote),
                 ).joinToString(",")

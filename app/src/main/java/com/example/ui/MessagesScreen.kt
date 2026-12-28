@@ -65,7 +65,7 @@ fun MessagesScreen(
     var selectedPlanId by remember { mutableStateOf(initialDraft?.planId ?: data.plans.firstOrNull()?.id.orEmpty()) }
     var selectedChildId by remember { mutableStateOf(initialDraft?.childId ?: data.activeChildren.firstOrNull()?.id.orEmpty()) }
     var cancelReason by remember { mutableStateOf(MessageComposer.CANCELLATION_REASONS.first()) }
-    var nextSessionText by remember { mutableStateOf("Thursday 4 pm, same place") }
+    var nextSessionText by remember { mutableStateOf(data.nextPlannedSessionText()) }
 
     var recipientPhone by remember { mutableStateOf(initialDraft?.parentPhone.orEmpty()) }
     var recipientEmail by remember { mutableStateOf(initialDraft?.parentEmail.orEmpty()) }
@@ -80,12 +80,15 @@ fun MessagesScreen(
                 if (session == null) {
                     "Hi everyone, here's today's training update. Great effort from the group today."
                 } else {
+                    val loc = data.locationsById[session.locationId]
+                    val plannedNext = nextSessionText.ifBlank { data.nextPlannedSessionText(session.dateIso) }
                     MessageComposer.sessionUpdate(
                         session = session,
-                        locationName = data.locationsById[session.locationId]?.name.orEmpty(),
+                        locationName = loc?.name.orEmpty(),
                         childrenById = data.childrenById,
                         showNames = showNames,
-                        nextSessionText = nextSessionText,
+                        nextSessionText = plannedNext,
+                        locationLoopMeters = loc?.loopLengthMeters,
                     )
                 }
             }

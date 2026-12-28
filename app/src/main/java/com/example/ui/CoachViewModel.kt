@@ -23,6 +23,7 @@ import com.example.domain.CoachFormat
 import com.example.domain.FeeCalculator
 import com.example.domain.MessageComposer
 import com.example.domain.ParentBalanceRow
+import com.example.domain.SessionBuilder
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -67,6 +68,9 @@ data class CoachDataState(
     val childrenById: Map<String, Child> get() = children.associateBy { it.id }
     val templatesById: Map<String, SessionTemplate> get() = templates.associateBy { it.id }
     val allSessionTypes: List<String> get() = (SessionTemplate.DEFAULT_TYPES + profile.customSessionTypes).distinct()
+    val allWarmupItems: List<String> get() = (SessionBuilder.DEFAULT_WARMUP_ITEMS + profile.customWarmupItems).distinct()
+    val allCooldownItems: List<String> get() = (SessionBuilder.DEFAULT_COOLDOWN_ITEMS + profile.customCooldownItems).distinct()
+    val allActivityItems: List<String> get() = (SessionBuilder.DEFAULT_ACTIVITY_ITEMS + profile.customActivityItems).distinct()
     val currentTermsVersion: TermsVersion?
         get() = termsVersions.firstOrNull { it.id == profile.activeTermsVersionId }
             ?: termsVersions.maxByOrNull { it.versionNumber }
@@ -87,6 +91,24 @@ data class CoachDataState(
             }
             return null
         }
+
+    fun nextPlannedSessionText(afterDateIso: String = CoachFormat.todayIso()): String {
+        val nextDay = plans
+            .flatMap { it.days }
+            .filter { !it.completed && it.dateIso > afterDateIso }
+            .minByOrNull { it.dateIso }
+            ?: plans.flatMap { it.days }.filter { !it.completed && it.dateIso >= CoachFormat.todayIso() }.minByOrNull { it.dateIso }
+            ?: return ""
+        val date = CoachFormat.formatDateIso(nextDay.dateIso)
+        val time = CoachFormat.formatTime12(nextDay.timeText)
+        val place = locationsById[nextDay.locationId]?.name.orEmpty()
+        val summary = nextDay.summary.ifBlank { templatesById[nextDay.templateId]?.name.orEmpty() }
+        return listOfNotNull(
+            listOf(date, time).filter { it.isNotBlank() }.joinToString(" ").ifBlank { null },
+            place.ifBlank { null },
+            summary.ifBlank { null },
+        ).joinToString(" · ")
+    }
 }
 
 data class MessageDraftRequest(
@@ -272,14 +294,70 @@ class CoachViewModel(
         }
     }
 
-    fun saveLocation(name: String, notes: String = "", onSaved: (String) -> Unit = {}) {
+    fun saveLocation(
+        name: String,
+        notes: String = "",
+        loopLengthMeters: Long? = null,
+        onSaved: (String) -> Unit = {},
+    ) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            repository.saveLocation(currentUserId, name, notes).onSuccess { id ->
+            repository.saveLocation(currentUserId, name, notes, loopLengthMeters).onSuccess { id ->
                 emitNotice("Added location: $name")
                 onSaved(id)
             }.onFailure { emitNotice("Could not add location.") }
         }
+    }
+
+    fun updateLocation(
+        locationId: String,
+        name: String,
+        notes: String,
+        loopLengthMeters: Long?,
+        onSaved: () -> Unit = {},
+    ) {
+        if (locationId.isBlank() || name.isBlank()) return
+        runMutation(
+            successMsg = "Location updated",
+            block = { repository.updateLocation(currentUserId, locationId, name, notes, loopLengthMeters) },
+            onSuccess = onSaved,
+        )
+    }
+
+    fun addCustomWarmupItem(item: String) {
+        val clean = item.trim()
+        if (clean.isBlank()) return
+        val next = (state.value.profile.customWarmupItems + clean).distinct().take(60)
+        updateProfile(mapOf("customWarmupItems" to next), successMsg = "Added \"$clean\" to warm-up")
+    }
+
+    fun removeCustomWarmupItem(item: String) {
+        val next = state.value.profile.customWarmupItems.filterNot { it.equals(item, ignoreCase = true) }
+        updateProfile(mapOf("customWarmupItems" to next), successMsg = "Removed \"$item\"")
+    }
+
+    fun addCustomCooldownItem(item: String) {
+        val clean = item.trim()
+        if (clean.isBlank()) return
+        val next = (state.value.profile.customCooldownItems + clean).distinct().take(60)
+        updateProfile(mapOf("customCooldownItems" to next), successMsg = "Added \"$clean\" to cool-down")
+    }
+
+    fun removeCustomCooldownItem(item: String) {
+        val next = state.value.profile.customCooldownItems.filterNot { it.equals(item, ignoreCase = true) }
+        updateProfile(mapOf("customCooldownItems" to next), successMsg = "Removed \"$item\"")
+    }
+
+    fun addCustomActivityItem(item: String) {
+        val clean = item.trim()
+        if (clean.isBlank()) return
+        val next = (state.value.profile.customActivityItems + clean).distinct().take(60)
+        updateProfile(mapOf("customActivityItems" to next), successMsg = "Added \"$clean\" to activities")
+    }
+
+    fun removeCustomActivityItem(item: String) {
+        val next = state.value.profile.customActivityItems.filterNot { it.equals(item, ignoreCase = true) }
+        updateProfile(mapOf("customActivityItems" to next), successMsg = "Removed \"$item\"")
     }
 
     fun saveSquad(
@@ -394,6 +472,29 @@ class CoachViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             repository.saveSession(currentUserId, session).onSuccess { id ->
+                // Save each non-blank timed effort to the child's results history
+                val isNew = session.id.isBlank()
+                if (isNew) {
+                    val locName = state.value.locationsById[session.locationId]?.name.orEmpty()
+                    session.times
+                        .filter { it.childId.isNotBlank() && it.timeDisplay.isNotBlank() && it.timeMs > 0L }
+                        .forEach { effort ->
+                            val label = effort.effortLabel.ifBlank { effort.distance }.ifBlank { "Timed effort" }
+                            val eventName = if (locName.isNotBlank()) "Training: $label ($locName)" else "Training: $label"
+                            repository.saveResult(
+                                currentUserId,
+                                RaceResult(
+                                    childId = effort.childId,
+                                    event = eventName,
+                                    dateIso = session.dateIso.ifBlank { CoachFormat.todayIso() },
+                                    distance = effort.distance.ifBlank { label },
+                                    timeDisplay = effort.timeDisplay,
+                                    timeMs = effort.timeMs,
+                                    notes = session.type,
+                                ),
+                            )
+                        }
+                }
                 if (sourcePlanId.isNotBlank() && sourcePlanDayIndex >= 0) {
                     val plan = state.value.plans.firstOrNull { it.id == sourcePlanId }
                     if (plan != null) {

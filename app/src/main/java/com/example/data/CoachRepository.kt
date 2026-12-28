@@ -152,6 +152,9 @@ class CoachRepository(
                     "termEndDate" to "2026-12-04",
                     "activeTermsVersionId" to termsId,
                     "customSessionTypes" to emptyList<String>(),
+                    "customWarmupItems" to emptyList<String>(),
+                    "customCooldownItems" to emptyList<String>(),
+                    "customActivityItems" to emptyList<String>(),
                     "testDataSeeded" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
@@ -252,8 +255,42 @@ class CoachRepository(
     suspend fun saveSchool(userId: String, name: String): Result<String> =
         writeCreate(userId, "schools", newId("sch"), mapOf("name" to name.trim().take(100), "active" to true, "sampleData" to false))
 
-    suspend fun saveLocation(userId: String, name: String, notes: String = ""): Result<String> =
-        writeCreate(userId, "locations", newId("loc"), mapOf("name" to name.trim().take(100), "notes" to notes.trim().take(300), "active" to true, "sampleData" to false))
+    suspend fun saveLocation(
+        userId: String,
+        name: String,
+        notes: String = "",
+        loopLengthMeters: Long? = null,
+    ): Result<String> {
+        val fields = mutableMapOf<String, Any?>(
+            "name" to name.trim().take(100),
+            "notes" to notes.trim().take(300),
+            "active" to true,
+            "sampleData" to false,
+        )
+        if (loopLengthMeters != null && loopLengthMeters > 0L) {
+            fields["loopLengthMeters"] = loopLengthMeters.coerceAtMost(50000L)
+        }
+        return writeCreate(userId, "locations", newId("loc"), fields)
+    }
+
+    suspend fun updateLocation(
+        userId: String,
+        locationId: String,
+        name: String,
+        notes: String,
+        loopLengthMeters: Long?,
+    ): Result<Unit> {
+        val fields = mutableMapOf<String, Any?>(
+            "name" to name.trim().take(100),
+            "notes" to notes.trim().take(300),
+        )
+        if (loopLengthMeters != null && loopLengthMeters > 0L) {
+            fields["loopLengthMeters"] = loopLengthMeters.coerceAtMost(50000L)
+        } else {
+            fields["loopLengthMeters"] = FieldValue.delete()
+        }
+        return writeUpdate(userId, "locations", locationId, fields)
+    }
 
     suspend fun saveSquad(
         userId: String,
@@ -393,28 +430,62 @@ class CoachRepository(
             mapOf("kind" to kind, "name" to name.trim().take(120), "steps" to steps.trim().take(1000), "sampleData" to false),
         )
 
+    private fun serializeRoutineItems(items: List<RoutineItem>): List<Map<String, Any>> =
+        items.take(50).map {
+            mapOf(
+                "name" to it.name.trim().take(120),
+                "amount" to it.amount.trim().take(20),
+                "unit" to it.unit.trim().take(20),
+            )
+        }
+
+    private fun serializeBlocks(blocks: List<SessionBlock>): List<Map<String, Any>> =
+        blocks.take(50).map {
+            mapOf(
+                "id" to it.id.take(40),
+                "category" to it.category.trim().take(30),
+                "label" to it.label.trim().take(80),
+                "reps" to it.reps.coerceIn(1L, 200L),
+                "value" to it.value.trim().take(20),
+                "unit" to it.unit.trim().take(20),
+                "recovery" to it.recovery.trim().take(40),
+                "timed" to it.timed,
+                "note" to it.note.trim().take(200),
+            )
+        }
+
     suspend fun saveTemplate(userId: String, template: SessionTemplate): Result<String> {
-        val fields = mapOf<String, Any?>(
+        val fields = mutableMapOf<String, Any?>(
             "name" to template.name.trim().take(120),
             "type" to template.type.trim().take(60),
             "warmupId" to template.warmupId,
+            "warmupItems" to serializeRoutineItems(template.warmupItems),
             "mainSet" to template.mainSet.trim().take(800),
+            "blocks" to serializeBlocks(template.blocks),
+            "activityItems" to serializeRoutineItems(template.activityItems),
             "cooldownId" to template.cooldownId,
+            "cooldownItems" to serializeRoutineItems(template.cooldownItems),
             "distanceMeters" to template.distanceMeters,
             "durationMinutes" to template.durationMinutes,
             "notes" to template.notes.trim().take(500),
             "sampleData" to false,
         )
+        if (template.loopLengthMeters != null && template.loopLengthMeters > 0L) {
+            fields["loopLengthMeters"] = template.loopLengthMeters.coerceAtMost(50000L)
+        }
         return writeCreate(userId, "sessionTemplates", newId("tpl"), fields)
     }
 
     suspend fun saveSession(userId: String, session: TrainingSession): Result<String> {
-        val timesList = session.times.take(200).map {
+        val timesList = session.times.take(400).map {
             mapOf(
                 "childId" to it.childId,
                 "distance" to it.distance.trim().take(40),
                 "timeDisplay" to it.timeDisplay.trim().take(30),
                 "timeMs" to it.timeMs,
+                "blockId" to it.blockId.take(40),
+                "effortLabel" to it.effortLabel.trim().take(60),
+                "unit" to it.unit.trim().take(20),
             )
         }
         val fields = mutableMapOf<String, Any?>(
@@ -425,16 +496,26 @@ class CoachRepository(
             "childIds" to session.childIds.distinct().take(200),
             "warmupId" to session.warmupId.take(128),
             "warmupText" to session.warmupText.trim().take(1000),
+            "warmupItems" to serializeRoutineItems(session.warmupItems),
             "type" to session.type.ifBlank { SessionTemplate.TYPE_OTHER }.take(60),
-            "mainSet" to session.mainSet.trim().ifBlank { "Training session" }.take(800),
+            "mainSet" to session.mainSet.trim().ifBlank { "Training session" }.take(1500),
+            "blocks" to serializeBlocks(session.blocks),
+            "activityItems" to serializeRoutineItems(session.activityItems),
             "distanceMeters" to session.distanceMeters,
             "durationMinutes" to session.durationMinutes,
             "cooldownId" to session.cooldownId.take(128),
             "cooldownText" to session.cooldownText.trim().take(1000),
+            "cooldownItems" to serializeRoutineItems(session.cooldownItems),
             "groupNote" to session.groupNote.trim().take(1000),
             "childNotes" to session.childNotes.filterValues { it.isNotBlank() },
             "times" to timesList,
         )
+        if (session.loopLengthMeters != null && session.loopLengthMeters > 0L) {
+            fields["loopLengthMeters"] = session.loopLengthMeters.coerceAtMost(50000L)
+        }
+        if (session.distanceOverrideMeters != null && session.distanceOverrideMeters > 0L) {
+            fields["distanceOverrideMeters"] = session.distanceOverrideMeters.coerceAtMost(200000L)
+        }
         return if (session.id.isBlank()) {
             fields["sampleData"] = false
             writeCreate(userId, "sessions", newId("ses"), fields)
